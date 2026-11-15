@@ -1,557 +1,35 @@
 #+begin_src emacs-lisp
-  ;;; cmake-mode.el --- major-mode for editing CMake sources -*- lexical-binding: t; -*-
-
-  ;; Package-Requires: ((emacs "24.1"))
-
-  ; Distributed under the OSI-approved BSD 3-Clause License.  See accompanying
-  ; file LICENSE.rst or https://cmake.org/licensing for details.
-
-  ;------------------------------------------------------------------------------
-
-  ;;; Commentary:
-
-  ;; Provides syntax highlighting and indentation for CMakeLists.txt and
-  ;; *.cmake source files.
-  ;;
-  ;; Add this code to your .emacs file to use the mode:
-  ;;
-  ;;  (setq load-path (cons (expand-file-name "/dir/with/cmake-mode") load-path))
-  ;;  (require 'cmake-mode)
-
-  ;------------------------------------------------------------------------------
-
-  ;;; Code:
-  ;;
-  ;; cmake executable variable used to run cmake --help-command
-  ;; on commands in cmake-mode
-  ;;
-  ;; cmake-command-help Written by James Bigler
-  ;;
-
-  (require 'rst)
-  (require 'rx)
-
-  (defcustom cmake-mode-cmake-executable "cmake"
-    "*The name of the cmake executable.
-
-  This can be either absolute or looked up in $PATH.  You can also
-  set the path with these commands:
-   (setenv \"PATH\" (concat (getenv \"PATH\") \";C:\\\\Program Files\\\\CMake 2.8\\\\bin\"))
-   (setenv \"PATH\" (concat (getenv \"PATH\") \":/usr/local/cmake/bin\"))"
-    :type 'file
-    :group 'cmake)
-
-  ;; Keywords
-  (defconst cmake-keywords-block-open '("BLOCK" "IF" "MACRO" "FOREACH" "ELSE" "ELSEIF" "WHILE" "FUNCTION"))
-  (defconst cmake-keywords-block-close '("ENDBLOCK" "ENDIF" "ENDFOREACH" "ENDMACRO" "ELSE" "ELSEIF" "ENDWHILE" "ENDFUNCTION"))
-  (defconst cmake-keywords
-    (let ((kwds (append cmake-keywords-block-open cmake-keywords-block-close nil)))
-      (delete-dups kwds)))
-
-  ;; Regular expressions used by line indentation function.
-  ;;
-  (defconst cmake-regex-blank "^[ \t]*$")
-  (defconst cmake-regex-comment "#.*")
-  (defconst cmake-regex-paren-left "(")
-  (defconst cmake-regex-paren-right ")")
-  (defconst cmake-regex-closing-parens-line (concat "^[[:space:]]*\\("
-                                                    cmake-regex-paren-right
-                                                    "+\\)[[:space:]]*$"))
-  (defconst cmake-regex-argument-quoted
-    (rx ?\" (* (or (not (any ?\" ?\\)) (and ?\\ anything))) ?\"))
-  (defconst cmake-regex-argument-unquoted
-    (rx (or (not (any space "()#\"\\\n")) (and ?\\ nonl))
-        (* (or (not (any space "()#\\\n")) (and ?\\ nonl)))))
-  (defconst cmake-regex-token
-    (rx-to-string `(group (or (regexp ,cmake-regex-comment)
-                              ?\( ?\)
-                              (regexp ,cmake-regex-argument-unquoted)
-                              (regexp ,cmake-regex-argument-quoted)))))
-  (defconst cmake-regex-indented
-    (rx-to-string `(and bol (* (group (or (regexp ,cmake-regex-token) (any space ?\n)))))))
-  (defconst cmake-regex-block-open
-    (rx-to-string `(and symbol-start (or ,@(append cmake-keywords-block-open
-                                          (mapcar 'downcase cmake-keywords-block-open))) symbol-end)))
-  (defconst cmake-regex-block-close
-    (rx-to-string `(and symbol-start (or ,@(append cmake-keywords-block-close
-                                          (mapcar 'downcase cmake-keywords-block-close))) symbol-end)))
-  (defconst cmake-regex-close
-    (rx-to-string `(and bol (* space) (regexp ,cmake-regex-block-close)
-                        (* space) (regexp ,cmake-regex-paren-left))))
-  (defconst cmake-regex-token-paren-left (concat "^" cmake-regex-paren-left "$"))
-  (defconst cmake-regex-token-paren-right (concat "^" cmake-regex-paren-right "$"))
-
-  ;------------------------------------------------------------------------------
-
-  ;; Line indentation helper functions
-
-  (defun cmake-line-starts-inside-string ()
-    "Determine whether the beginning of the current line is in a string."
-    (save-excursion
-      (beginning-of-line)
-      (let ((parse-end (point)))
-        (goto-char (point-min))
-        (nth 3 (parse-partial-sexp (point) parse-end))
-        )
-      )
-    )
-
-  (defun cmake-find-last-indented-line ()
-    "Move to the beginning of the last line that has meaningful indentation."
-    (let ((point-start (point))
-          region)
-      (forward-line -1)
-      (setq region (buffer-substring-no-properties (point) point-start))
-      (while (and (not (bobp))
-                  (or (looking-at cmake-regex-blank)
-                      (cmake-line-starts-inside-string)
-                      (not (and (string-match cmake-regex-indented region)
-                                (= (length region) (match-end 0))))))
-        (forward-line -1)
-        (setq region (buffer-substring-no-properties (point) point-start))
-        )
-      )
-    )
-
-  ;------------------------------------------------------------------------------
-
-  ;;
-  ;; Indentation increment.
-  ;;
-  (defcustom cmake-tab-width 2
-    "Number of columns to indent cmake blocks"
-    :type 'integer
-    :group 'cmake)
-
-  ;;
-  ;; Line indentation function.
-  ;;
-  (defun cmake-indent ()
-    "Indent current line as CMake code."
-    (interactive)
-    (unless (cmake-line-starts-inside-string)
-      (if (bobp)
-          (cmake-indent-line-to 0)
-        (let (cur-indent)
-          (save-excursion
-            (beginning-of-line)
-            (let ((point-start (point))
-                  (closing-parens-only (looking-at cmake-regex-closing-parens-line))
-                  (case-fold-search t)  ;; case-insensitive
-                  token)
-              ;; Search back for the last indented line.
-              (cmake-find-last-indented-line)
-              ;; Start with the indentation on this line.
-              (setq cur-indent (current-indentation))
-              (if closing-parens-only
-                  (let ((open-parens 0))
-                    (while (re-search-forward cmake-regex-token point-start t)
-                      (setq token (match-string 0))
-                      (cond
-                       ((string-match cmake-regex-token-paren-left token)
-                        (setq open-parens (+ open-parens 1)))
-                       ((string-match cmake-regex-token-paren-right token)
-                        (setq open-parens (- open-parens 1)))))
-                    ;; Don't outdent if last indented line has open parens
-                    (unless (> open-parens 0)
-                      (setq cur-indent (- cur-indent cmake-tab-width))))
-                ;; Skip detailed analysis if last indented line is a 'closing
-                ;; parens only line'
-                (unless (looking-at cmake-regex-closing-parens-line)
-                  ;; Search forward counting tokens that adjust indentation.
-                  (while (re-search-forward cmake-regex-token point-start t)
-                    (setq token (match-string 0))
-                    (when (or (string-match cmake-regex-token-paren-left token)
-                              (and (string-match cmake-regex-block-open token)
-                                   (looking-at (concat "[ \t]*" cmake-regex-paren-left))))
-                      (setq cur-indent (+ cur-indent cmake-tab-width)))
-                    (when (string-match cmake-regex-token-paren-right token)
-                      (setq cur-indent (- cur-indent cmake-tab-width)))
-                    ))
-                (goto-char point-start)
-                ;; If next token closes the block, decrease indentation
-                (when (looking-at cmake-regex-close)
-                  (setq cur-indent (- cur-indent cmake-tab-width))
-                  )
-                )
-              )
-            )
-          ;; Indent this line by the amount selected.
-          (cmake-indent-line-to (max cur-indent 0))
-          )
-        )
-      )
-    )
-
-  (defun cmake-point-in-indentation ()
-    (string-match "^[ \\t]*$" (buffer-substring (line-beginning-position) (point))))
-
-  (defun cmake-indent-line-to (column)
-    "Indent the current line to COLUMN.
-  If point is within the existing indentation it is moved to the end of
-  the indentation.  Otherwise it retains the same position on the line"
-    (if (cmake-point-in-indentation)
-        (indent-line-to column)
-      (save-excursion (indent-line-to column))))
-
-  ;------------------------------------------------------------------------------
-
-  ;;
-  ;; Helper functions for buffer
-  ;;
-  (defun cmake-unscreamify-buffer ()
-    "Convert all CMake commands to lowercase in buffer."
-    (interactive)
-    (save-excursion
-      (goto-char (point-min))
-      (while (re-search-forward "^\\([ \t]*\\)\\_<\\(\\(?:\\w\\|\\s_\\)+\\)\\_>\\([ \t]*(\\)" nil t)
-        (replace-match
-         (concat
-          (match-string 1)
-          (downcase (match-string 2))
-          (match-string 3))
-         t))
-      )
-    )
-
-
-  ;------------------------------------------------------------------------------
-
-  ;;
-  ;; Navigation / marking by function or macro
-  ;;
-
-  (defconst cmake--regex-defun-start
-    (rx line-start
-        (zero-or-more space)
-        (or "function" "macro")
-        (zero-or-more space)
-        "("))
-
-  (defconst cmake--regex-defun-end
-    (rx line-start
-        (zero-or-more space)
-        "end"
-        (or "function" "macro")
-        (zero-or-more space)
-        "(" (zero-or-more (not-char ")")) ")"))
-
-  (defun cmake-beginning-of-defun ()
-    "Move backward to the beginning of a CMake function or macro.
-
-  Return t unless search stops due to beginning of buffer."
-    (interactive)
-    (when (not (region-active-p))
-      (push-mark))
-    (let ((case-fold-search t))
-      (when (re-search-backward cmake--regex-defun-start nil 'move)
-        t)))
-
-  (defun cmake-end-of-defun ()
-    "Move forward to the end of a CMake function or macro.
-
-  Return t unless search stops due to end of buffer."
-    (interactive)
-    (when (not (region-active-p))
-      (push-mark))
-    (let ((case-fold-search t))
-      (when (re-search-forward cmake--regex-defun-end nil 'move)
-        (forward-line)
-        t)))
-
-
-  ;------------------------------------------------------------------------------
-
-  ;;
-  ;; Keyword highlighting regex-to-face map.
-  ;;
-  (defconst cmake-font-lock-keywords
-    `((,(rx-to-string `(and symbol-start
-                            (or ,@cmake-keywords
-                                ,@(mapcar #'downcase cmake-keywords))
-                            symbol-end))
-       . font-lock-keyword-face)
-      (,(rx symbol-start (group (+ (or word (syntax symbol)))) (* blank) ?\()
-       1 font-lock-function-name-face)
-      (,(rx "${" (group (+(any alnum "-_+/."))) "}")
-       1 font-lock-variable-name-face t)
-      )
-    "Highlighting expressions for CMake mode.")
-
-  ;------------------------------------------------------------------------------
-
-  (defun cmake--syntax-propertize-until-bracket-close (syntax end)
-    ;; This function assumes that a previous search has matched the
-    ;; beginning of a bracket_comment or bracket_argument and that the
-    ;; second capture group has matched the equal signs between the two
-    ;; opening brackets
-    (let* ((mb (match-beginning 2))
-           (me (match-end 2))
-           (cb (format "]%s]" (buffer-substring mb me))))
-      (save-match-data
-        (if (search-forward cb end 'move)
-            (progn
-              (setq me (match-end 0))
-              (put-text-property
-               (1- me)
-               me
-               'syntax-table
-               (string-to-syntax syntax)))
-          (setq me end)))
-      (put-text-property
-       (match-beginning 1)
-       me
-       'syntax-multiline
-       t)))
-
-  (defconst cmake--syntax-propertize-function
-    (syntax-propertize-rules
-     ("\\(#\\)\\[\\(=*\\)\\["
-      (1
-       (prog1 "!" (cmake--syntax-propertize-until-bracket-close "!" end))))
-     ("\\(\\[\\)\\(=*\\)\\["
-      (1
-       (prog1 "|" (cmake--syntax-propertize-until-bracket-close "|" end))))))
-
-  ;; Syntax table for this mode.
-  (defvar cmake-mode-syntax-table nil
-    "Syntax table for CMake mode.")
-  (or cmake-mode-syntax-table
-      (setq cmake-mode-syntax-table
-            (let ((table (make-syntax-table)))
-              (modify-syntax-entry ?\(  "()" table)
-              (modify-syntax-entry ?\)  ")(" table)
-              (modify-syntax-entry ?# "<" table)
-              (modify-syntax-entry ?\n ">" table)
-              (modify-syntax-entry ?$ "'" table)
-              table)))
-
-  ;;
-  ;; User hook entry point.
-  ;;
-  (defvar cmake-mode-hook nil)
-
-  ;;------------------------------------------------------------------------------
-  ;; Mode definition.
-  ;;
-  ;;;###autoload
-  (define-derived-mode cmake-mode prog-mode "CMake"
-    "Major mode for editing CMake source files."
-
-    ;; Setup jumping to beginning/end of a CMake function/macro.
-    (set (make-local-variable 'beginning-of-defun-function) #'cmake-beginning-of-defun)
-    (set (make-local-variable 'end-of-defun-function) #'cmake-end-of-defun)
-
-    ; Setup font-lock mode.
-    (set (make-local-variable 'font-lock-defaults) '(cmake-font-lock-keywords))
-    ; Setup indentation function.
-    (set (make-local-variable 'indent-line-function) 'cmake-indent)
-    ; Setup comment syntax.
-    (set (make-local-variable 'comment-start) "#")
-    ;; Setup syntax propertization
-    (set (make-local-variable 'syntax-propertize-function) cmake--syntax-propertize-function)
-    (add-hook 'syntax-propertize-extend-region-functions #'syntax-propertize-multiline nil t))
-
-
-  ; Help mode starts here
-
-
-  ;;;###autoload
-  (defun cmake-command-run (type &optional topic buffer)
-    "Runs the command cmake with the arguments specified.  The
-  optional argument topic will be appended to the argument list."
-    (interactive "s")
-    (let* ((bufname (if buffer buffer (concat "*CMake" type (if topic "-") topic "*")))
-           (buffer  (if (get-buffer bufname) (get-buffer bufname) (generate-new-buffer bufname)))
-           (command (concat cmake-mode-cmake-executable " " type " " (if topic (shell-quote-argument topic) topic)))
-           ;; Turn of resizing of mini-windows for shell-command.
-           (resize-mini-windows nil)
-           )
-      (shell-command command buffer)
-      (save-selected-window
-        (select-window (display-buffer buffer 'not-this-window))
-        (cmake-mode)
-        (read-only-mode 1)
-        (view-mode 1))
-      )
-    )
-
-  ;;;###autoload
-  (defun cmake-command-run-help (type &optional topic buffer)
-    "`cmake-command-run' but rendered in `rst-mode'."
-    (interactive "s")
-    (let* ((bufname (if buffer buffer (concat "*CMake" type (if topic "-") topic "*")))
-           (buffer  (if (get-buffer bufname) (get-buffer bufname) (generate-new-buffer bufname)))
-           (command (concat cmake-mode-cmake-executable " " type " " (if topic (shell-quote-argument topic) topic)))
-           ;; Turn of resizing of mini-windows for shell-command.
-           (resize-mini-windows nil)
-           )
-      (shell-command command buffer)
-      (save-selected-window
-        (select-window (display-buffer buffer 'not-this-window))
-        (rst-mode)
-        (read-only-mode 1)
-        (view-mode 1))
-      )
-    )
-
-  ;;;###autoload
-  (defun cmake-help-list-commands ()
-    "Prints out a list of the cmake commands."
-    (interactive)
-    (cmake-command-run-help "--help-command-list")
-    )
-
-  (defvar cmake-commands '() "List of available topics for --help-command.")
-  (defvar cmake-help-command-history nil "Command read history.")
-  (defvar cmake-modules '() "List of available topics for --help-module.")
-  (defvar cmake-help-module-history nil "Module read history.")
-  (defvar cmake-variables '() "List of available topics for --help-variable.")
-  (defvar cmake-help-variable-history nil "Variable read history.")
-  (defvar cmake-properties '() "List of available topics for --help-property.")
-  (defvar cmake-help-property-history nil "Property read history.")
-  (defvar cmake-help-complete-history nil "Complete help read history.")
-  (defvar cmake-string-to-list-symbol
-    '(("command" cmake-commands cmake-help-command-history)
-      ("module" cmake-modules cmake-help-module-history)
-      ("variable"  cmake-variables cmake-help-variable-history)
-      ("property" cmake-properties cmake-help-property-history)
-      ))
-
-  (defun cmake-get-list (listname)
-    "If the value of LISTVAR is nil, run cmake --help-LISTNAME-list
-  and store the result as a list in LISTVAR."
-    (let ((listvar (car (cdr (assoc listname cmake-string-to-list-symbol)))))
-      (if (not (symbol-value listvar))
-          (let ((temp-buffer-name "*CMake Temporary*"))
-            (save-window-excursion
-              (cmake-command-run-help (concat "--help-" listname "-list") nil temp-buffer-name)
-              (with-current-buffer temp-buffer-name
-                ; FIXME: Ignore first line if it is "cmake version ..." from CMake < 3.0.
-                (set listvar (split-string (buffer-substring-no-properties (point-min) (point-max)) "\n" t)))))
-        (symbol-value listvar)
-        ))
-    )
-
-  (require 'thingatpt)
-  (defun cmake-symbol-at-point ()
-    (let ((symbol (symbol-at-point)))
-      (and (not (null symbol))
-           (symbol-name symbol))))
-
-  (defun cmake-help-type (type)
-    (let* ((default-entry (cmake-symbol-at-point))
-           (history (car (cdr (cdr (assoc type cmake-string-to-list-symbol)))))
-           (input (completing-read
-                   (format "CMake %s: " type) ; prompt
-                   (cmake-get-list type) ; completions
-                   nil ; predicate
-                   t   ; require-match
-                   default-entry ; initial-input
-                   history
-                   )))
-      (if (string= input "")
-          (error "No argument given")
-        input))
-    )
-
-  ;;;###autoload
-  (defun cmake-help-command ()
-    "Prints out the help message for the command the cursor is on."
-    (interactive)
-    (cmake-command-run-help "--help-command" (cmake-help-type "command") "*CMake Help*"))
-
-  ;;;###autoload
-  (defun cmake-help-module ()
-    "Prints out the help message for the module the cursor is on."
-    (interactive)
-    (cmake-command-run-help "--help-module" (cmake-help-type "module") "*CMake Help*"))
-
-  ;;;###autoload
-  (defun cmake-help-variable ()
-    "Prints out the help message for the variable the cursor is on."
-    (interactive)
-    (cmake-command-run-help "--help-variable" (cmake-help-type "variable") "*CMake Help*"))
-
-  ;;;###autoload
-  (defun cmake-help-property ()
-    "Prints out the help message for the property the cursor is on."
-    (interactive)
-    (cmake-command-run-help "--help-property" (cmake-help-type "property") "*CMake Help*"))
-
-  ;;;###autoload
-  (defun cmake-help ()
-    "Queries for any of the four available help topics and prints out the
-  appropriate page."
-    (interactive)
-    (let* ((default-entry (cmake-symbol-at-point))
-           (command-list (cmake-get-list "command"))
-           (variable-list (cmake-get-list "variable"))
-           (module-list (cmake-get-list "module"))
-           (property-list (cmake-get-list "property"))
-           (all-words (append command-list variable-list module-list property-list))
-           (input (completing-read
-                   "CMake command/module/variable/property: " ; prompt
-                   all-words ; completions
-                   nil ; predicate
-                   t   ; require-match
-                   default-entry ; initial-input
-                   'cmake-help-complete-history
-                   )))
-      (if (string= input "")
-          (error "No argument given")
-        (if (member input command-list)
-            (cmake-command-run-help "--help-command" input "*CMake Help*")
-          (if (member input variable-list)
-              (cmake-command-run-help "--help-variable" input "*CMake Help*")
-            (if (member input module-list)
-                (cmake-command-run-help "--help-module" input "*CMake Help*")
-              (if (member input property-list)
-                  (cmake-command-run-help "--help-property" input "*CMake Help*")
-                (error "Not a know help topic.") ; this really should not happen
-                ))))))
-    )
-
-  ;;;###autoload
-  (progn
-    (add-to-list 'auto-mode-alist '("CMakeLists\\.txt\\'" . cmake-mode))
-    (add-to-list 'auto-mode-alist '("\\.cmake\\'" . cmake-mode)))
-
-  ; This file provides cmake-mode.
-  (provide 'cmake-mode)
-
-  ;;; cmake-mode.el ends here
-#+end_src
-
-#+begin_src emacs-lisp
   ;; ============================================================
   ;; CMake 模式配置
   ;; ============================================================
-  (require 'cmake-mode)
+  ;; cmake-mode 从 MELPA 安装；:ensure 保证新机器上自动装好。
+  (use-package cmake-mode :ensure t)
   (setq auto-mode-alist
         (append '(("CMakeLists\\.txt\\'" . cmake-mode)
                   ("\\.cmake\\'" . cmake-mode))
                 auto-mode-alist))
 
-  ;; CMake 项目支持
-  (require 'cmake-project)
-  (setq cmake-project-arguments '("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"))
+  ;; 构建/配置由下面的 my-cmake-* 自己实现，不再依赖 cmake-project.el。
 
-  ;; 在项目根目录自动创建 build 目录并生成 compile_commands.json
+  ;; 在项目已有的构建目录（见 my-build-dir）里生成 compile_commands.json 并链接到项目根目录
   (defun my-cmake-generate-compile-commands ()
     "生成 compile_commands.json 并链接到项目根目录，供 clangd 使用。"
     (interactive)
-    (let ((project-root (projectile-project-root)))
+    (let ((project-root (my-find-project-root)))
       (if project-root
-          (let ((build-dir (expand-file-name "build" project-root))
+          (let ((build-dir (my-build-dir project-root))
                 (root-cc (expand-file-name "compile_commands.json" project-root)))
             (unless (file-exists-p build-dir)
-              (make-directory build-dir))
+              (make-directory build-dir t))
             (let ((default-directory build-dir))
               (if (zerop (call-process "cmake" nil "*CMake Output*" nil
                                        project-root "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"))
                   (let ((build-cc (expand-file-name "compile_commands.json" build-dir)))
-                    ;; 链接到项目根目录，方便 clangd 查找
+                    ;; 链接到项目根目录，方便 clangd 查找。悬空链接会让
+                    ;; make-symbolic-link 报错，先清理掉。
+                    (when (and (file-symlink-p root-cc)
+                               (not (file-exists-p root-cc)))
+                      (delete-file root-cc))
                     (when (and (file-exists-p build-cc) (not (file-exists-p root-cc)))
                       (make-symbolic-link build-cc root-cc))
                     (message "已生成 compile_commands.json: %s" root-cc))
@@ -561,18 +39,106 @@
   ;; ============================================================
   ;; C/C++ 模式钩子
   ;; ============================================================
+  (defconst my--clang-format-style-indent-widths
+    '(("LLVM" . 2) ("Google" . 2) ("Chromium" . 2) ("Mozilla" . 2)
+      ("WebKit" . 4) ("Microsoft" . 4) ("GNU" . 2))
+    "clang-format 各 BasedOnStyle 的默认 IndentWidth。")
+
+  (defun my--clang-format-parse-docs (file)
+    "把 clang-format 配置文件 FILE 解析成按文档分开的 alist 列表。"
+    (let ((docs nil) (doc nil))
+      (with-temp-buffer
+        (insert-file-contents file)
+        (goto-char (point-min))
+        (while (not (eobp))
+          (let ((line (buffer-substring-no-properties
+                       (line-beginning-position) (line-end-position))))
+            (cond
+             ((string-match-p "\\`---[ \t]*\\(?:#.*\\)?\\'" line)
+              (when doc (push (nreverse doc) docs))
+              (setq doc nil))
+             ((string-match
+               "\\`\\([A-Za-z][A-Za-z0-9_-]*\\):[ \t]*\\(.*?\\)[ \t]*\\'" line)
+              (let ((key (match-string 1 line))
+                    (value (string-trim
+                            (replace-regexp-in-string
+                             "[ \t]+#.*\\'" "" (match-string 2 line)))))
+                (when (member key '("Language" "BasedOnStyle" "IndentWidth"))
+                  (push (cons key value) doc))))))
+          (forward-line 1)))
+      (when doc (push (nreverse doc) docs))
+      (nreverse docs)))
+
+  (defun my--clang-format-doc-width (doc)
+    "返回文档 DOC 声明的 IndentWidth，没有时返回 nil。"
+    (let ((value (cdr (assoc "IndentWidth" doc))))
+      (or (when value (string-to-number value))
+          (let ((style (cdr (assoc "BasedOnStyle" doc))))
+            (when style
+              (cdr (assoc-string (string-trim style)
+                                 my--clang-format-style-indent-widths t)))))))
+
+  (defun my-c++-indent-width (&optional start-dir)
+    "返回项目 .clang-format 里对 C++ 生效的 IndentWidth，找不到时返回 2。
+从 START-DIR（缺省当前文件所在目录）逐级向上找 .clang-format /
+_clang-format；按 clang-format 的规则处理默认文档和 Language: Cpp 文档，
+并识别 BasedOnStyle 的默认缩进。"
+    (let* ((dir (file-name-as-directory
+                 (expand-file-name
+                  (or start-dir
+                      (and buffer-file-name (file-name-directory buffer-file-name))
+                      default-directory))))
+           (file nil)
+           (depth 0))
+      (while (and (not file) (< depth 20))
+        (dolist (name '(".clang-format" "_clang-format"))
+          (let ((candidate (expand-file-name name dir)))
+            (when (and (not file) (file-readable-p candidate))
+              (setq file candidate))))
+        (if (string= dir "/")
+            (setq depth 20)
+          (setq dir (file-name-directory (directory-file-name dir))
+                depth (1+ depth))))
+      (if (not file)
+          2
+        (let* ((docs (my--clang-format-parse-docs file))
+               (default-doc (seq-find
+                             (lambda (doc) (not (assoc "Language" doc)))
+                             docs))
+               (cpp-doc (car (last (seq-filter
+                                    (lambda (doc)
+                                      (let ((lang (cdr (assoc "Language" doc))))
+                                        (and lang
+                                             (member (downcase (string-trim lang))
+                                                     '("cpp" "c++" "c")))))
+                                    docs)))))
+          (or (my--clang-format-doc-width cpp-doc)
+              (my--clang-format-doc-width default-doc)
+              2)))))
+
   (defun my-c/c++-mode-setup ()
     "C/C++ 共用的 mode 设置：LSP、缩进与快捷键。"
-    (eglot-ensure)                        ; 启动 clangd
-    (setq c-basic-offset 4)               ; 缩进 4 空格
+    (eglot-ensure)                    ; 启动 clangd（服务端支持时 inlay hints 自动开启）
+    (setq-local c-basic-offset (my-c++-indent-width)) ; 缩进跟随项目的 .clang-format
+    ;; C-c C-c（compile）默认命令也用探测到的构建目录
+    (setq-local compile-command (format "cd %s && cmake --build . -j$(nproc)"
+                                        (shell-quote-argument (my-build-dir))))
     (local-set-key (kbd "C-c C-c") 'compile)                            ; 编译
     (local-set-key (kbd "C-c C-b") 'my-cmake-build)                     ; CMake 构建
     (local-set-key (kbd "C-c C-r") 'recompile)                          ; 重新编译
     (local-set-key (kbd "C-c C-x") 'my-cmake-run)                       ; 运行
-    (local-set-key (kbd "C-c C-d") 'my-debug)                           ; GDB 调试
+    (local-set-key (kbd "C-c C-d") 'my-debug)                           ; GDB 调试可执行程序
     (local-set-key (kbd "C-c C-k") 'my-cmake-clean)                     ; 清理
     (local-set-key (kbd "C-c C-g") 'my-cmake-generate-compile-commands) ; 生成 compile_commands
-    (local-set-key (kbd "C-c C-f") 'my-clang-format))                   ; clang-format 格式化
+    (local-set-key (kbd "C-c C-f") 'my-clang-format)                    ; 格式化（clangd / clang-format）
+    (local-set-key (kbd "C-c C-a") 'eglot-code-actions)                 ; 代码操作（快速修复、补 include 等）
+    (local-set-key (kbd "C-c C-n") 'eglot-rename)                       ; 重命名符号
+    (local-set-key (kbd "C-c C-t") 'my-gtest-run)                       ; 跑光标所在单元测试
+    (local-set-key (kbd "C-c C-v") 'my-gtest-run-all)                   ; 跑全部测试（C-u 跳过 GUI 测试）
+    ;; 注意：不能用 C-c C-D —— 控制字符 C-D 与 C-d 是同一个键（(kbd "C-D") 就是 ?\C-d），
+    ;; 绑上去会直接覆盖上面的 C-c C-d，让 my-debug 变得按不到。所以测试调试用 C-c C-y。
+    (local-set-key (kbd "C-c C-y") 'my-gtest-debug)                     ; 调试当前单元测试（C-u 弹选择器）
+    (local-set-key (kbd "C-c C-m") 'my-debug-quit))                     ; 退出调试会话（dape/gdb-mi 通用）
 
   (add-hook 'c-mode-hook #'my-c/c++-mode-setup)
   (add-hook 'c++-mode-hook #'my-c/c++-mode-setup)
@@ -582,76 +148,334 @@
   ;; ============================================================
   ;; 编译命令
   (defun my-cmake-build ()
-  "使用 CMake 构建项目，如果缓存不存在则自动配置"
+  "使用 CMake 构建项目，构建目录由 my-build-dir 探测（build/ 或 build-Debug/ 等），如果缓存不存在则自动配置"
   (interactive)
-  (let ((project-root (projectile-project-root)))
+  (let ((project-root (my-find-project-root)))
     (if project-root
-        (let ((build-dir (expand-file-name "build" project-root))
-              (cache-file (expand-file-name "build/CMakeCache.txt" project-root)))
+        (let* ((build-dir (my-build-dir project-root))
+               (cache-file (expand-file-name "CMakeCache.txt" build-dir)))
 
-          ;; 检查 build 目录是否存在
+          ;; 检查构建目录是否存在
           (unless (file-exists-p build-dir)
-            (make-directory build-dir)
-            (message "创建 build 目录: %s" build-dir))
+            (make-directory build-dir t)
+            (message "创建构建目录: %s" build-dir))
 
           ;; 检查 CMake 缓存是否存在
           (if (file-exists-p cache-file)
               ;; 缓存存在，直接构建
               (progn
-                (compile (format "cd %s && cmake --build . -j$(nproc)" build-dir))
+                (compile (format "cd %s && cmake --build . -j$(nproc)"
+                                 (shell-quote-argument build-dir)))
                 (message "开始构建项目..."))
             ;; 缓存不存在，先运行 cmake 配置
             (progn
               (message "未找到 CMake 缓存，正在配置项目...")
               (compile (format "cd %s && cmake %s -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_BUILD_TYPE=Debug && cmake --build . -j$(nproc)"
-                               build-dir project-root))
+                               (shell-quote-argument build-dir)
+                               (shell-quote-argument project-root)))
               (message "配置并构建项目..."))))
       (message "错误：未找到项目根目录"))))
 
   (defun my-cmake-clean ()
-    "清理 CMake 构建文件"
+    "清理 CMake 构建产物（只清理，不重新构建）。"
     (interactive)
-    (let ((build-dir (expand-file-name "build" (projectile-project-root))))
+    (let ((build-dir (my-build-dir)))
       (when (file-exists-p build-dir)
-        (compile (format "cd %s && cmake --build . --clean-first" build-dir)))))
+        (compile (format "cd %s && cmake --build . --target clean"
+                         (shell-quote-argument build-dir))))))
 
   (defun my-cmake-run ()
-    "运行编译后的可执行程序（自动在 build 目录中查找）。"
+    "运行编译后的可执行程序（自动在构建目录中查找）。"
     (interactive)
-    (let ((executable (or (my-find-executable-advanced)
-                          (my-find-executable))))
+    (let ((executable (my-find-executable)))
       (if executable
           (progn
             (message "运行: %s" executable)
             (compile (shell-quote-argument executable)))
         (message "找不到可执行文件，请先编译项目"))))
 
-  ;; 设置默认编译命令（cmake 构建请用 C-c C-b；此处作为 C-c C-c 的兜底）
-  (setq compile-command "cmake --build build -j$(nproc)")
+  ;; 不设全局 compile-command：它依赖项目，写死一个路径反而会在别的 mode 里
+  ;; 指向不存在的目录。C/C++ buffer 里的 compile-command 由 my-c/c++-mode-setup
+  ;; 按探测到的构建目录设成 buffer-local。
 
   ;; ============================================================
-  ;; 调试配置 (使用 GDB)
+  ;; 调试：dape（DAP 协议）+ codelldb  —— 与 nvim 侧用同一套
+  ;; ============================================================
+  ;; 为什么用 dape 而不是 gdb-mi：DAP 是 VS Code / nvim-dap 用的同一套协议，
+  ;; 功能是 gdb-mi 的超集（条件断点、日志断点、REPL、表达式求值、监视、内存、
+  ;; 反汇编），而且不依赖 lsp-mode（那是 dap-mode 的代价）。
+  ;; codelldb 直接用 nvim mason 里的那一份，Emacs 侧不用另装调试器。
+
+  (defun my-codelldb-program ()
+    "codelldb 可执行文件：优先 PATH，其次 nvim mason 里那份。"
+    (or (executable-find "codelldb")
+        (let ((mason (expand-file-name "~/.local/share/nvim/mason/bin/codelldb")))
+          (when (file-executable-p mason) mason))
+        "codelldb"))
+
+  (use-package dape
+    :ensure t
+    :custom
+    ;; 项目根：和编译/测试用同一套探测
+    (dape-cwd-function #'my-find-project-root)
+    ;; 调试面板摆成 gdb-mi 那种布局
+    (dape-buffer-window-arrangement 'gud)
+    :config
+    ;; 鼠标在 fringe / 左边距上点一下就能加/删断点
+    (dape-breakpoint-global-mode +1))
+
+  (defun my-dape-launch (program args &optional compile)
+    "用 codelldb 起一次调试会话。
+PROGRAM 是要调试的可执行文件，ARGS 是传给它的参数（列表即可，内部会转成向量），
+COMPILE 非 nil 时先跑这条编译命令、编译成功才启动会话。
+两个实测出来的坑：:type 必须给 \"lldb\"，否则 adapterID 为 null，codelldb 会用
+\"Malformed message\" 拒绝握手；:args 必须是向量，传列表会被 dape 的配置求值当
+成代码吃掉（变成 args:null，于是把全部测试都跑一遍）。"
+    (let ((adapter (my-codelldb-program)))
+      (unless (executable-find adapter)
+        (user-error "找不到 codelldb：%s" adapter))
+      (dape (append (list :request "launch"
+                          :program program
+                          :args (vconcat args)
+                          :cwd (my-find-project-root)
+                          :type "lldb")
+                    ;; 注意：command 必须在这里求值成字符串。dape 生成 adapter 进程时
+                    ;; 是直接 plist-get 取 command 的，不会调用函数（command-cwd、:cwd
+                    ;; 那些才走 dape-config-get 求值），给个函数符号会报
+                    ;; "Wrong type argument: stringp"。
+                    (list 'ensure #'dape-ensure-command
+                          'command adapter
+                          'command-args '("--port" :autoport)
+                          'port :autoport)
+                    (when compile (list 'compile compile))))))
+
+  (defun my-debug-quit ()
+    "结束当前调试会话（dape 或 gdb-mi 起的都能收）。
+只结束当前 buffer 所属的 dape 会话；其它 dape 会话保持不动。
+这里用的是 dape 0.27.x 的私有 API；升级后若这些函数消失，会给出明确
+提示而不是静默误杀，届时可改用 M-x dape-kill。"
+    (interactive)
+    (cond
+     ((and (boundp 'dape--connections) dape--connections)
+      (if (and (fboundp 'dape--live-connection)
+               (fboundp 'dape--root-of)
+               (fboundp 'dape--live-connections-root)
+               (fboundp 'dape--kill-buffers))
+          (let* ((conn (dape--live-connection 'parent t))
+                 (root (and conn (dape--root-of conn)))
+                 (other-roots (and root
+                                   (delq root (copy-sequence
+                                               (dape--live-connections-root))))))
+            (if conn
+                (progn
+                  (dape-kill conn)
+                  ;; 这是最后一个会话时才清理 dape 的公共 buffer，避免误杀
+                  ;; 其它会话的 REPL/locals。
+                  (unless other-roots
+                    (dape--kill-buffers 'skip-process-buffers))
+                  (message "调试会话已结束"))
+              (user-error "当前 buffer 没有关联的调试会话")))
+        (user-error "dape 版本不兼容：my-debug-quit 依赖 0.27.x 的私有 API，可用 M-x dape-kill 代替")))
+     ((and (boundp 'gud-comint-buffer) gud-comint-buffer (buffer-live-p gud-comint-buffer))
+      (my-gdb-quit))
+     (t (user-error "当前没有调试会话"))))
+
+  ;; ============================================================
+  ;; 调试后备：gdb-mi（想用 M-x gdb 手动起 GUD 会话时）
   ;; ============================================================
   (require 'gdb-mi)
 
   ;; GDB 配置
   (setq gdb-many-windows t
         gdb-show-main t
-        gdb-non-stop-setting t)
+        gdb-non-stop-setting t
+        ;; Linux 上默认每次启动 GDB 都会问 "Enable querying debuginfod servers?"，
+        ;; 本项目全是本地编译、带调试信息，用不到 debuginfod，直接关掉
+        gdb-debuginfod-enable-setting nil
+        ;; 退出调试时把窗口布局恢复成启动前的样子。
+        ;; 默认是 nil（不恢复），那样退出后会留下一堆显示着死 buffer 的窗口。
+        ;; 布局在 gdb 启动时自动存进 gdb--window-configuration-before，不用自己存。
+        gdb-restore-window-configuration-after-quit 'if-gdb-many-windows)
+
+  (defun my-gdb-quit ()
+    "结束当前调试会话：杀掉 gdb 进程，清掉调试窗口。
+窗口布局的恢复由 gdb-reset 完成（见 gdb-restore-window-configuration-after-quit）。"
+    (interactive)
+    (let ((gud-buf (and (boundp 'gud-comint-buffer) gud-comint-buffer)))
+      (unless (and gud-buf (buffer-live-p gud-buf))
+        (user-error "当前没有调试会话"))
+      ;; 先关掉“进程还在运行，确定要杀吗？”的询问，否则这里会卡在提问上；
+      ;; 杀掉 GUD buffer 后 gdb 进程随之结束，gud-sentinel 会调 gdb-reset
+      ;; 把 breakpoints/locals/frames/inferior 等 buffer 一并清掉并恢复布局。
+      (let ((proc (get-buffer-process gud-buf)))
+        (when proc (set-process-query-on-exit-flag proc nil)))
+      (kill-buffer gud-buf))
+    (message "调试会话已结束"))
+
+  ;; GUD 交互窗口里 C-c C-m 被 comint 占了（comint-copy-old-input），覆盖成退出调试，
+  ;; 这样在源码 buffer 和 GUD 窗口里按的是同一个键。
+  (add-hook 'gud-mode-hook
+            (lambda () (local-set-key (kbd "C-c C-m") #'my-debug-quit)))
+#+end_src
+
+#+begin_src emacs-lisp
+  ;; ============================================================
+  ;; GoogleTest 单元测试集成
+  ;; ============================================================
+  ;; 测试二进制：<构建目录>/bin/LearnCPP_Test（构建目录见 my-build-dir）
+  ;; 想不重新编译直接重跑上一条命令：C-c C-r
+
+  (defcustom my-gtest-target "LearnCPP_Test"
+    "CMake 中构建 GoogleTest 可执行文件的目标名。
+换项目时可以在 .dir-locals.el 里按项目覆盖。"
+    :type 'string
+    :group 'convenience)
+
+  (defcustom my-gtest-binary-relative-path "bin/LearnCPP_Test"
+    "测试二进制相对于 CMake 构建目录的路径。"
+    :type 'string
+    :group 'convenience)
+
+  (defun my-gtest-binary-path ()
+    "测试二进制的路径（不检查是否存在）。"
+    (expand-file-name my-gtest-binary-relative-path (my-build-dir)))
+
+  (defun my-gtest-binary ()
+    "测试二进制路径；未编译时返回 nil。"
+    (let ((bin (my-gtest-binary-path)))
+      (when (file-executable-p bin) bin)))
+
+  (defun my-gtest-build-command ()
+    "编译测试目标的 shell 命令（等价于 make build）。"
+    (format "cd %s && cmake --build . --target %s -j$(nproc)"
+            (shell-quote-argument (my-build-dir))
+            (shell-quote-argument my-gtest-target)))
+
+  (defun my-gtest-test-at-point ()
+    "返回光标所在测试的 gtest_filter 名称，不在测试函数内时返回 nil。
+普通 TEST/TEST_F 返回 \"Suite.Test\"；TEST_P 的参数化名字在运行时才由
+INSTANTIATE_TEST_SUITE_P 生成，无法从源码推导，因此返回
+\"*Suite*Test*\" 这样的通配 filter。
+从当前行尾向上找最近的 TEST / TEST_F / TEST_P 宏，再确认光标确实落在
+该宏后面的函数体内；只在测试函数后面是不够的。"
+    (let ((pt (point)))
+      (save-excursion
+        (goto-char (line-end-position)) ; 光标停在 TEST 宏那一行上时也能命中
+        (when (re-search-backward
+               "^[ \t]*TEST\\(?:_\\([FP]\\)\\)?[ \t]*(\\s-*\\([A-Za-z_][A-Za-z0-9_]*\\)[ \t]*,[ \t]*\\([A-Za-z_][A-Za-z0-9_]*\\)"
+               nil t)
+          (let ((kind (match-string 1))
+                (suite (match-string 2))
+                (test (match-string 3))
+                (macro-start (match-beginning 0)))
+            ;; 从宏定义往后找函数体的左花括号，用 scan-lists 找到匹配的
+            ;; 右花括号；pt 不在这个范围内就说明只是“测试后面的代码”。
+            (save-excursion
+              (goto-char macro-start)
+              (when (re-search-forward "{" nil t)
+                (let ((block-end (ignore-errors
+                                   (scan-lists (1- (point)) 1 0))))
+                  (when (and block-end (<= pt block-end))
+                    (if (equal kind "P")
+                        (format "*%s*%s*" suite test)
+                      (format "%s.%s" suite test)))))))))))
+
+  (defun my-gtest-test-names ()
+    "列出测试二进制中的所有测试名（来自 --gtest_list_tests），按文件中的顺序。"
+    (let ((bin (my-gtest-binary)))
+      (when bin
+        (with-temp-buffer
+          (when (zerop (call-process bin nil t nil "--gtest_list_tests"))
+            (goto-char (point-min))
+            (let (names suite)
+              (while (not (eobp))
+                (cond
+                 ;; suite 行，以点结尾，如 "Tester." 或参数化的
+                 ;; "Instantiation/Suite/0."；可能带 "# ..." 注释。
+                 ((looking-at "^\\([^ \t#\r\n]+\\)\\.[ \t]*\\(?:#.*\\)?$")
+                  (setq suite (match-string 1)))
+                 ;; 测试行，带缩进，如 "  T_Function_Template"
+                 ((and suite (looking-at "^[ \t]+\\([^ \t#\r\n]+\\)"))
+                  (push (format "%s.%s" suite (match-string 1)) names)))
+                (forward-line 1))
+              (nreverse names)))))))
+
+  (defun my-gtest-read-test-name (&optional force-prompt)
+    "确定要操作的测试名：优先光标所在的测试，否则从全部测试名中补全选择。
+补全列表里额外提供「全部测试」和「手输 gtest_filter」两项（对应 nvim 侧的
+<leader>tg 选择器）；FORCE-PROMPT 非 nil 时总是弹选择器，不看光标位置。
+选「全部测试」时返回 \"*\"（gtest 的空 filter 是“什么都不匹配”）。"
+    (or (and (not force-prompt) (my-gtest-test-at-point))
+        (let* ((names (my-gtest-test-names))
+               (all "▶ 全部测试")
+               (manual "⌨ 手输 gtest_filter"))
+          (unless names
+            (user-error "测试二进制不存在，请先编译（C-c C-b 或 C-c C-t）"))
+          (let ((choice (completing-read "测试: " (append (list all manual) names) nil t)))
+            (cond
+             ((string= choice all) "*")                                       ; "*" = 全部
+             ((string= choice manual) (read-string "gtest_filter: " "*"))     ; 手输，支持通配
+             (t choice))))))
+
+  (defun my-gtest-run (test)
+    "编译并运行测试 TEST（形如 \"Tester.Foo\"；\"*\" 或从选择器选「全部测试」= 全部）。
+带前缀参数（C-u C-c C-t）时总是弹出选择器。
+失败输出走 compilation 缓冲区，file:line: Failure 行可用 M-g n / next-error 跳到源码。"
+    (interactive (list (my-gtest-read-test-name current-prefix-arg)))
+    (compile (format "%s && cd %s && %s --gtest_filter=%s --gtest_color=no"
+                     (my-gtest-build-command)
+                     (shell-quote-argument (my-find-project-root))
+                     (shell-quote-argument (my-gtest-binary-path))
+                     (shell-quote-argument test))))
+
+  (defun my-gtest-run-all (&optional skip-gui)
+    "用 ctest 运行全部测试。
+带前缀参数（C-u C-c C-v）时跳过 OpenCV 的 GUI 测试——它们会弹窗等待按键。"
+    (interactive "P")
+    (compile (format "%s && cd %s && ctest --output-on-failure %s"
+                     (my-gtest-build-command)
+                     (shell-quote-argument (my-build-dir))
+                     (if skip-gui "-E '^Tester\\.[Oo]pen[Cc][Vv]_'" ""))))
+
+  (defun my-gtest-debug (test)
+    "在调试器里跑测试 TEST（形如 \"Tester.Foo\"；\"*\" = 全部）。
+带前缀参数（C-u C-c C-y）时总是弹出选择器。
+会话由 dape + codelldb 驱动，会先编译测试目标（见 my-gtest-build-command），
+编译成功才启动。"
+    (interactive (list (my-gtest-read-test-name current-prefix-arg)))
+    (my-dape-launch (my-gtest-binary-path)
+                    (list (format "--gtest_filter=%s" test))
+                    (my-gtest-build-command)))
 #+end_src
 
 #+begin_src emacs-lisp
   ;; ============================================================
   ;; Eglot + clangd LSP 配置
   ;; ============================================================
+  ;; clangd 可执行文件：优先 PATH，其次 nvim mason 安装的那份
+  (defun my-clangd-program ()
+    "返回可用的 clangd 可执行文件路径，找不到时返回 \"clangd\" 交给 PATH 解析。"
+    (or (executable-find "clangd")
+        (let ((mason (expand-file-name "~/.local/share/nvim/mason/bin/clangd")))
+          (when (file-executable-p mason)
+            mason))
+        "clangd"))
+
   (with-eval-after-load 'eglot
-    ;; C/C++ 使用 clangd（默认即为 clangd，这里显式声明并加参数）
+    ;; C/C++ 使用 clangd，参数与 nvim 侧保持一致：
+    ;;   --clang-tidy               让项目里的 .clang-tidy 生效（clangd 内置，无需单独装 clang-tidy）
+    ;;   --query-driver=/usr/bin/c++ 用 compile_commands.json 里的真实编译器查询系统头文件路径
+    ;;                                （否则 clangd 探测到没有 libstdc++ 的 gcc 版本时，<filesystem> 都找不到）
+    ;;   --header-insertion=never   不自动插入 #include，需要时用 C-c C-a 手动补
     (add-to-list 'eglot-server-programs
-                 '((c++-mode c-mode) . ("clangd"
+                 `((c++-mode c-mode) . (,(my-clangd-program)
                                         "--background-index"
-                                        "--header-insertion=iwyu"
+                                        "--clang-tidy"
                                         "--completion-style=detailed"
-                                        "-j=4")))
+                                        "--header-insertion=never"
+                                        "-j=4"
+                                        ,@(when (file-executable-p "/usr/bin/c++")
+                                            '("--query-driver=/usr/bin/c++")))))
 
     (setq eglot-events-buffer-size 0    ; 不记录事件，减少噪音
           eglot-autoshutdown t          ; 关闭 buffer 后自动关闭 server
@@ -660,26 +484,58 @@
   ;; ============================================================
   ;; clang-format 格式化
   ;; ============================================================
-  (defvar my-clang-format-on-save nil
-    "非 nil 时，在保存 C/C++ buffer 前自动用 clang-format 格式化。")
+  (defvar my-clang-format-on-save t
+    "非 nil 时，在保存 C/C++ buffer 前自动格式化（与 nvim 侧行为一致）。
+只在 clangd（eglot）已连接时格式化；没连上就静默跳过，不会让保存失败。")
+
+  (defun my-clang-format-fallback ()
+    "用 clang-format 可执行文件格式化当前 region（若有）或整个 buffer。
+只有 clang-format 成功退出时才替换文本；失败时保留原内容并报错。"
+    (interactive)
+    (let ((executable (executable-find "clang-format")))
+      (unless executable
+        (user-error "clangd 未连接，且系统未安装 clang-format 命令"))
+      (let* ((beg (if (use-region-p) (region-beginning) (point-min)))
+             (end (if (use-region-p) (region-end) (point-max)))
+             (cmd (format "%s -assume-filename=%s"
+                          (shell-quote-argument executable)
+                          (shell-quote-argument (or (buffer-file-name) "stdin.cpp"))))
+             (out (get-buffer-create " *clang-format output*"))
+             (err (get-buffer-create "*clang-format errors*")))
+        (with-current-buffer out (erase-buffer))
+        (with-current-buffer err (erase-buffer))
+        (let ((status (shell-command-on-region beg end cmd out nil err)))
+          (if (and (integerp status) (zerop status))
+              (let ((formatted (with-current-buffer out (buffer-string))))
+                (delete-region beg end)
+                (goto-char beg)
+                (insert formatted)
+                (message "clang-format 完成"))
+            (display-buffer err)
+            (user-error "clang-format 失败，原文未修改（详情见 *clang-format errors*）"))))))
 
   (defun my-clang-format ()
-    "使用 clang-format 格式化当前 region（若有）或整个 buffer。"
+    "格式化当前 region（若有）或整个 buffer。
+优先用 clangd（eglot）的格式化能力——它会自动读取项目的 .clang-format，
+因此无需单独安装 clang-format 可执行文件；clangd 未连接时回退到 clang-format。"
     (interactive)
-    (unless (executable-find "clang-format")
-      (user-error "未找到 clang-format 命令"))
-    (let ((cmd (format "%s -assume-filename=%s"
-                       (shell-quote-argument (executable-find "clang-format"))
-                       (shell-quote-argument (or (buffer-file-name) "stdin.cpp")))))
-      (if (use-region-p)
-          (shell-command-on-region (region-beginning) (region-end) cmd nil t "*clang-format errors*")
-        (shell-command-on-region (point-min) (point-max) cmd nil t "*clang-format errors*")))
-    (message "clang-format 完成"))
+    (if (and (fboundp 'eglot-managed-p) (eglot-managed-p))
+        (if (use-region-p)
+            (eglot-format (region-beginning) (region-end))
+          (eglot-format-buffer))
+      (my-clang-format-fallback)))
+
+  (defun my-c/c++-format-on-save ()
+    "保存前用 clangd 格式化当前 buffer；clangd 没连上就跳过（不影响保存）。"
+    (when (and (fboundp 'eglot-managed-p) (eglot-managed-p))
+      (eglot-format-buffer)))
 
   (defun my-c/c++-clang-format-on-save ()
-    "根据 my-clang-format-on-save 决定是否在保存时格式化。"
+    "根据 my-clang-format-on-save 决定是否把格式化挂到保存前。
+这里挂的是 my-c/c++-format-on-save（保存时才判断 clangd 连没连上），
+因为 eglot 是异步连接的，buffer 刚打开时它还未必就绪。"
     (when my-clang-format-on-save
-      (add-hook 'before-save-hook #'my-clang-format nil t)))
+      (add-hook 'before-save-hook #'my-c/c++-format-on-save nil t)))
 
   (add-hook 'c-mode-hook #'my-c/c++-clang-format-on-save)
   (add-hook 'c++-mode-hook #'my-c/c++-clang-format-on-save)
@@ -687,68 +543,52 @@
 
 #+begin_src emacs-lisp
   (defun my-find-executable ()
-    "查找可执行文件，优先在 build/bin 目录中查找"
-    (let ((project-root (my-find-project-root))
-          (executable nil))
-      (when project-root
-        (let ((build-dir (expand-file-name "build" project-root))
-              (bin-dir (expand-file-name "build/bin" project-root)))
-
-          ;; 优先在 build/bin 目录中查找
-          (when (file-exists-p bin-dir)
-            (let ((project-name (my-get-project-name)))
-              ;; 尝试项目名称
-              (let ((candidate (expand-file-name project-name bin-dir)))
-                (when (file-exists-p candidate)
-                  (setq executable candidate)))
-              ;; 如果没有找到，查找 bin 目录中的任何可执行文件
-              (unless executable
-                (let ((files (directory-files bin-dir t)))
-                  (catch 'found
-                    (dolist (file files)
-                      (when (and (file-executable-p file)
-                                 (not (file-directory-p file))
-                                 (not (string-match "\\.so$" file))
-                                 (not (string-match "\\.a$" file)))
-                        (setq executable file)
-                        (throw 'found t))))))))
-
-          ;; 如果 build/bin 中没有找到，在 build 目录根目录查找
-          (unless executable
-            (when (file-exists-p build-dir)
-              (let ((project-name (my-get-project-name)))
-                (let ((candidate (expand-file-name project-name build-dir)))
-                  (when (file-exists-p candidate)
-                    (setq executable candidate)))
-                (unless executable
-                  (let ((files (directory-files build-dir t)))
-                    (catch 'found
-                      (dolist (file files)
-                        (when (and (file-executable-p file)
-                                   (not (file-directory-p file))
-                                   (not (string-match "\\.so$" file))
-                                   (not (string-match "\\.a$" file)))
-                          (setq executable file)
-                          (throw 'found t)))))))))))
-      executable))
+    "在构建目录中查找可执行文件。
+优先匹配项目名（构建目录根、bin/ 子目录），避免选中 LearnCPP_Test
+这类同目录下的其他程序；其次递归搜索常见的 bin/Debug、bin/Release、
+Debug、Release、app、examples、bin 和构建目录本身。"
+    (let* ((build-dir (my-build-dir))
+           (bin-dir (expand-file-name "bin" build-dir))
+           (project-name (my-get-project-name))
+           (found nil))
+      ;; 优先匹配项目名：<build>/<name> 与 <build>/bin/<name>
+      (dolist (candidate (list (expand-file-name project-name build-dir)
+                               (expand-file-name project-name bin-dir)))
+        (when (and (not found)
+                   (file-executable-p candidate)
+                   (not (file-directory-p candidate)))
+          (setq found candidate)))
+      ;; 其次按常见布局递归查找
+      (or found
+          (catch 'found
+            (dolist (dir (list bin-dir
+                               (expand-file-name "bin/Debug" build-dir)
+                               (expand-file-name "bin/Release" build-dir)
+                               (expand-file-name "Debug" build-dir)
+                               (expand-file-name "Release" build-dir)
+                               (expand-file-name "app" build-dir)
+                               (expand-file-name "examples" build-dir)
+                               build-dir))
+              (when (file-exists-p dir)
+                (let ((candidate (my-find-executable-recursive dir)))
+                  (when candidate
+                    (throw 'found candidate)))))))))
 #+end_src
 
 #+begin_src emacs-lisp
   (defun my-debug ()
-    "启动调试会话，查找 build/bin 或 build 目录中的可执行文件"
+    "用调试器跑构建目录（my-build-dir）及其 bin/ 子目录里的可执行程序。
+会话由 dape + codelldb 驱动；程序不带参数，需要传参就用 C-u C-x C-a v（gud-go）那套，
+或者直接在会话里用 REPL。"
     (interactive)
-    (let ((project-root (my-find-project-root)))
-      (if project-root
-          (let ((executable (my-find-executable)))
-            (if executable
-                (progn
-                  (message "启动调试器，调试文件: %s" executable)
-                  (gdb (format "gdb -i=mi %s" executable)))
-              (message "找不到可执行文件。\n项目根目录: %s\n查找位置:\n  - %s\n  - %s\n请先编译项目"
-                       project-root
-                       (expand-file-name "build/bin" project-root)
-                       (expand-file-name "build" project-root))))
-        (message "没有找到项目根目录（需要包含 CMakeLists.txt 的文件）"))))
+    (let ((executable (my-find-executable)))
+      (if executable
+          (progn
+            (message "启动调试器，调试文件: %s" executable)
+            (my-dape-launch executable nil nil))
+        (user-error "找不到可执行文件（在 %s 和 %s 里都没找到），请先编译（C-c C-b）"
+                    (my-build-dir)
+                    (expand-file-name "bin" (my-build-dir))))))
 #+end_src
 
 #+begin_src emacs-lisp
@@ -773,67 +613,44 @@
                ;; 如果是目录，递归查找（限制深度）
                ((and (file-directory-p file)
                      (not (string-match "/\\.\\.?$" file))
-                     (not (string-match "/build$" file)))
+                     (not (string-match "/build$" file))
+                     ;; CMake 的编译器探测程序也是可执行的，不能当成项目程序
+                     (not (string-match-p
+                           "/\\(CMakeFiles\\|CMakeTmp\\|Testing\\|\\.git\\)\\(?:/\\|$\\)"
+                           file)))
                 (let ((sub-result (my-find-executable-recursive file)))
                   (when sub-result
                     (setq executable sub-result)
                     (throw 'found t)))))))))
       executable))
 
-  (defun my-find-executable-advanced ()
-    "高级可执行文件查找，支持 build/bin 和 build/*/bin 等模式"
-    (let ((project-root (my-find-project-root))
-          (executable nil))
-      (when project-root
-        (let ((build-dir (expand-file-name "build" project-root)))
-          (when (file-exists-p build-dir)
-            ;; 查找常见的可执行文件位置
-            (let ((search-paths
-                   (list
-                    (expand-file-name "bin" build-dir)           ;; build/bin
-                    (expand-file-name "bin/Debug" build-dir)     ;; build/bin/Debug
-                    (expand-file-name "bin/Release" build-dir)   ;; build/bin/Release
-                    (expand-file-name "Debug" build-dir)         ;; build/Debug
-                    (expand-file-name "Release" build-dir)       ;; build/Release
-                    (expand-file-name "app" build-dir)           ;; build/app
-                    (expand-file-name "examples" build-dir)      ;; build/examples
-                    build-dir)))                                 ;; build
-
-              ;; 在每个路径中查找
-              (catch 'found
-                (dolist (path search-paths)
-                  (when (file-exists-p path)
-                    (let ((candidate (my-find-executable-recursive path)))
-                      (when candidate
-                        (setq executable candidate)
-                        (throw 'found t))))))))))
-      executable))
 #+end_src
 
 #+begin_src emacs-lisp
-  (defun my-find-project-root ()
-    "查找项目根目录，优先使用 CMakeLists.txt"
-    (let ((dir (if (buffer-file-name)
-                   (file-name-directory (buffer-file-name))
-                 default-directory))
-          (root nil)
-          (max-depth 10))
-      (while (and (not root)
-                  (not (string= dir "/"))
-                  (> max-depth 0))
-        (cond
-         ((file-exists-p (expand-file-name "CMakeLists.txt" dir))
-          (setq root dir))
-         ((file-exists-p (expand-file-name "compile_commands.json" dir))
-          (setq root dir))
-         ((file-exists-p (expand-file-name ".projectile" dir))
-          (setq root dir))
-         (t
-          (setq dir (file-name-directory (directory-file-name dir)))
-          (setq max-depth (1- max-depth)))))
-      (or root (if (buffer-file-name)
-                   (file-name-directory (buffer-file-name))
-                 default-directory))))
+  (defun my-build-dir (&optional project-root)
+    "返回项目的 CMake 构建目录（绝对路径，带结尾 /）。
+兼容不同布局：优先取项目根目录 compile_commands.json（符号链接）指向的真实
+目录；否则在常见候选目录中找已配置过（含 CMakeCache.txt）的那个；都没有时
+返回 build/，由调用方按需创建。"
+    (let* ((root (or project-root (my-find-project-root)))
+           (root-cc (expand-file-name "compile_commands.json" root))
+           (candidates '("build" "build-Debug" "build/debug" "build/release" "build/Release")))
+      (cond
+       ;; 1. 根目录的 compile_commands.json 是指向有效构建目录的符号链接
+       ((let ((dir (and (file-symlink-p root-cc)
+                        (file-name-directory (file-truename root-cc)))))
+          (and dir
+               (file-exists-p (expand-file-name "CMakeCache.txt" dir))
+               dir)))
+       (t
+        ;; 2. 常见候选目录中已配置过的
+        (or (catch 'found
+              (dolist (dir candidates)
+                (when (file-exists-p (expand-file-name "CMakeCache.txt"
+                                                       (expand-file-name dir root)))
+                  (throw 'found (file-name-as-directory (expand-file-name dir root))))))
+            ;; 3. 兜底
+            (file-name-as-directory (expand-file-name "build" root)))))))
 #+end_src
 
 #+begin_src emacs-lisp

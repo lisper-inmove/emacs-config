@@ -43,7 +43,6 @@
             ((not (equal description nil)) (setq format-entry (format "[[file:%s][%s]]" file entry-text)))
             (t (setq format-entry (format "[[file:%s][%s]]" file entry-text)))
             )
-      (message ">>>>>> %s %s" entry-text utime)
       ;; (if (not (equal description nil))
       ;;     (setq format-entry (format "[[file:%s][%s]]: %s" file title description))
       ;;   (setq format-entry (format "[[file:%s][%s]]" file title)))
@@ -138,6 +137,12 @@
           ("my-blog" :components ("blog" "css" "js" "images" "html"))
           ))
   (setq org-html-htmlize-output-type 'css)
-  (org-publish-remove-all-timestamps)
+  ;; 不要放在启动路径里：清空时间戳会让下一次发布变成全量重发。
+  ;; 需要强制全量发布时手动执行 M-x my/org-publish-reset-timestamps。
+  (defun my/org-publish-reset-timestamps ()
+    "清空 org-publish 时间戳缓存，强制下次发布全量重发。"
+    (interactive)
+    (org-publish-remove-all-timestamps)
+    (message "org-publish 时间戳已清空"))
   (setq org-export-with-sub-superscripts nil)
 #+end_src

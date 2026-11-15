@@ -1,0 +1,27 @@
+#+begin_src emacs-lisp
+  ;; Emacs 29.4 内置的 Eglot 仍向 jsonrpc 传 `:events-buffer-scrollback-size'，
+  ;; 而 dape 依赖的 ELPA jsonrpc 1.0.29 已废弃该关键字，导致每次建立 LSP
+  ;; 连接都出现：
+  ;;   Warning (emacs): ':events-buffer-scrollback-size' deprecated.
+  ;; 这里在 EIEIO 初始化前把它翻译成新接口 `:events-buffer-config'，
+  ;; 语义保持不变：0 仍然表示关闭事件日志。
+  ;;
+  ;; 如果以后把 Eglot 升级到已经使用新接口的版本，这段会自然变成 no-op。
+  (with-eval-after-load 'jsonrpc
+    (cl-defmethod initialize-instance :around ((c jsonrpc-connection) &rest args)
+      (let ((plist (car args)))
+        (if (plist-member plist :events-buffer-scrollback-size)
+            (let ((size (plist-get plist :events-buffer-scrollback-size))
+                  (new-plist nil))
+              (while plist
+                (let ((key (pop plist))
+                      (val (pop plist)))
+                  (if (eq key :events-buffer-scrollback-size)
+                      (setq new-plist
+                            (append new-plist
+                                    (list :events-buffer-config
+                                          (list :size size))))
+                    (setq new-plist (append new-plist (list key val))))))
+              (apply #'cl-call-next-method c new-plist (cdr args)))
+          (apply #'cl-call-next-method c plist (cdr args))))))
+#+end_src

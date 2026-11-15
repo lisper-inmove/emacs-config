@@ -1,5 +1,7 @@
 elpa
 tramp
+.trash/
+projects
 transient
 .cache
 .last-package-update-day

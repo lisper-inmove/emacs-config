@@ -1,8 +1,16 @@
 #+STARTUP: indent
 
+* 配置结构
+- 只有 `init.el` 是手写并跟踪的 `.el`；其余 `.el` 都是启动时由同名 `.org`
+  tangle 生成的产物，已由 `.gitignore` 忽略，**只改 `.org`**。
+- 加载顺序：`themes` → `preload` → `plugins` → `program-language` → `postload`。
+- Corfu/popon/corfu-terminal 与 cmake-mode 从 MELPA/nongnu 安装；
+  内嵌的 ob-go/ob-typescript 仍在 `preload/`。
+- 历次改造记录和调试/测试快捷键手册见 `docs/`。
+
 * python
 #+begin_src shell
-  pip install 'python-lsp-server[all]' flake8
+  pip install jedi-language-server yapf isort pytest debugpy
 
   `
   cat << EOF >> ~/.pydocstyle
@@ -17,6 +25,8 @@
 #+end_src
 
 * golang
+编辑器侧目前没有 Go 的 LSP/补全配置；下面这些工具只在用 `ob-go` 执行
+Org 代码块或额外配置 Go 开发环境时需要。
 #+begin_src shell
   # 下载go: https://studygolang.com/dl
   export GOPATH=$HOME/.go && mkdir $HOME/.go

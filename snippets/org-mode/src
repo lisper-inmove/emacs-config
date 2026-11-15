@@ -1,8 +1,7 @@
 # -*- mode: snippet -*-
 # name: src
-# key: src
+# key: <src
 # --
-#+CAPTION: $0
-#+begin_src $1 :results silent :noweb yes
-
+#+begin_src $1
+  $0
 #+end_src

@@ -7,8 +7,6 @@
 
 #+begin_src emacs-lisp
   (setq eldoc-echo-area-use-multiline-p nil)  ;; 只占一行
-  (seq-some (lambda (f) (eq f #'eglot-completion-at-point))
-     completion-at-point-functions)
 #+end_src
 
 #+begin_src emacs-lisp

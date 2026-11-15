@@ -18,9 +18,6 @@
   (menu-bar-mode -1)
   ;; 不要工具栏
 
-  (if (equal (getenv "ENABLE_GUI") "true")
-      (tool-bar-mode -1))
-
   (tool-bar-mode -1)
 
   ;;
@@ -65,12 +62,15 @@
   ;; 保存时删除行尾空格
   (add-hook 'before-save-hook 'delete-trailing-whitespace)
   ;; (add-hook 'before-save-hook 'whitespace-cleanup)
-  (defun my-load-file (filename)
-    (load-file (expand-file-name (concat home filename))))
 
   (fset 'delete-empty-lines (kbd "M-x flush-lines RET ^\s-*$ RET"))
-  ;; 在orgmode的src block中使用C-c C-c的时候不询问
-  (setq org-confirm-babel-evaluate nil)
+  ;; 只对本仓库自己的配置文件跳过求值确认；其它 Org 文件仍然询问，
+  ;; 避免打开不受信任的文件后 C-c C-c 直接执行代码。
+  (setq org-confirm-babel-evaluate
+        (lambda (_lang _body)
+          (not (string-prefix-p
+                (expand-file-name "~/.emacs.d/")
+                (or (buffer-file-name) "")))))
   (add-to-list 'default-frame-alist '(fullscreen . fullboth))
 
   ;; 当文件内容比较大时,非常占用cpu
@@ -80,29 +80,28 @@
 
   ;; 默认打开  hs-minor-mode
   (add-hook 'prog-mode-hook (lambda () (hs-minor-mode t)))
+
+  ;; 启动完成后把 GC 阈值调回正常值，50MB 只用于加快启动。
+  (add-hook 'emacs-startup-hook
+            (lambda () (setq gc-cons-threshold (* 16 1000 1000))))
+
+  ;; 会话状态：最近文件 + minibuffer 历史。savehist 放到 .cache，
+  ;; 避免在仓库根目录产生未跟踪文件。
+  (recentf-mode 1)
+  (setq recentf-max-saved-items 200)
+  (setq savehist-file
+        (expand-file-name "savehist" (expand-file-name ".cache" "~/.emacs.d")))
+  (make-directory (file-name-directory savehist-file) t)
+  (savehist-mode 1)
 #+END_SRC
 
 * exec-path-from-shell
 #+begin_src emacs-lisp
+  ;; 启动时就同步 shell 的 PATH：Eglot、jedi/clangd、flake8、pytest 等
+  ;; 外部命令都依赖它。延迟 1 秒会在“刚打开文件就触发 LSP”时找不到命令。
   (use-package exec-path-from-shell
-    :defer 1
     :config
     (exec-path-from-shell-initialize))
-#+end_src
-
-* line-number-at-pos
-#+BEGIN_SRC emacs-lisp
-;;   (advice-add
-;;    'line-number-at-pos
-;;    :override
-;;    (lambda (&rest r)
-;;      (string-to-number (format-mode-line "%l"))
-;;      )
-;;    )
-#+END_SRC
-
-#+begin_src emacs-lisp
-  ;; (setq debug-on-error t)
 #+end_src
 
 * electric pair

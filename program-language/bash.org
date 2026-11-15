@@ -1,2 +1,0 @@
-#+begin_src emacs-lisp
-#+end_src

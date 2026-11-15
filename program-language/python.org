@@ -1,128 +1,3 @@
-#+begin_src emacs-lisp :outputs silent
-  (defun python-yapf-revert-buffer-keep-undo (&rest -)
-    "Revert buffer but keep undo history."
-    (interactive)
-    (let ((inhibit-read-only t))
-      (clear-visited-file-modtime)
-      (erase-buffer)
-      (insert-file-contents (buffer-file-name))
-      (set-visited-file-modtime)
-      (set-buffer-modified-p nil)))
-
-  (defun python-yapf-revert-python-buffers ()
-    "Refresh all opened buffers of python files."
-    (interactive)
-    (dolist (buf (buffer-list))
-      (with-current-buffer buf
-        (when (and (buffer-file-name)
-                   (string-match-p "\\.pyw?$"
-                                   (file-name-nondirectory (buffer-file-name)))
-                   (not (buffer-modified-p)))
-          (python-yapf-revert-buffer-keep-undo t t t))))
-    (message "Refreshed opened python files."))
-
-
-  (defcustom python-yapf-command "yapf"
-    "Command used to format a python file.
-
-  For further information, just check its usage help."
-    :type 'string
-    :group 'python)
-
-  (defcustom python-yapf-style "pep8"
-    "Formatting style: either a style name (for example 'pep8' or 'google'),
-  or the name of a file with style settings. 'pep8' is the default."
-    :type 'string
-    :group 'python)
-
-  (defvar python-yapf
-    (concat python-yapf-command
-            " --style " python-yapf-style)
-    "Python yapf command with formatting style.")
-
-
-  ;;;###autoload
-  (defun python-yapf-directory (dir &optional recurse-p)
-    "Search and format .py files in a directory.
-
-  All .py files within the directory will be examined, and, if RECURSE-P
-  is set to non-nil, subdirectories will be recursively searched.
-
-  Check `python-yapf-command' for what the format action will do."
-    (interactive
-     (let ((directory-name
-            (ido-read-directory-name "Format directory: "))
-           (recurse (y-or-n-p "Search recursively for all .py files?")))
-       (list directory-name recurse)))
-    (save-some-buffers (not compilation-ask-about-save) nil)
-    (shell-command (concat python-yapf " --in-place "
-                           (if recurse-p
-                               "--recursive ")
-                           dir))
-    (python-yapf-revert-python-buffers)
-    (message "Format files done!"))
-
-
-  ;;;###autoload
-  (defun python-yapf-file (file)
-    "Format a file(by default the one opened in current buffer).
-
-  Check `python-yapf-command' for what the format action will do."
-    (interactive
-     (let ((file-to-format
-            (ido-read-file-name
-             "Format file: " nil
-             (if (buffer-file-name)
-                 (file-name-nondirectory (buffer-file-name))))))
-       (list file-to-format)))
-    (let* ((file-name (file-name-nondirectory file))
-           (file-buffer (get-buffer file-name)))
-      (save-some-buffers (not compilation-ask-about-save) nil)
-      (shell-command (concat python-yapf " --in-place " file))
-      (when file-buffer
-        (with-current-buffer file-buffer
-          (if (buffer-modified-p file-buffer)
-              (python-yapf-revert-buffer-keep-undo t t t)))))
-    (message "Format files done!"))
-
-
-  ;;;###autoload
-  (defun python-yapf-region (beg end)
-    "Format the code of the region or the buffer if no region selected."
-    (interactive
-     (if (or (null transient-mark-mode)
-             mark-active)
-         (list (region-beginning) (region-end))
-       (list (point-min) (point-max))))
-    (let (output
-          (output-buffer "*python-yapf output*"))
-      (shell-command-on-region
-       beg end
-       python-yapf
-       output-buffer nil)
-      (setq output (with-current-buffer output-buffer
-                     (buffer-string)))
-      (if (and output
-               (not (string-match "^Traceback\\|^\\w+Error:" output)))
-          (progn
-            ;; no error
-            (goto-char beg)
-            (kill-region beg end)
-            (insert output)
-            (let ((window (get-buffer-window output-buffer 'visible)))
-              (if window
-                  (delete-window window)))
-            (kill-buffer output-buffer)
-            (message "Code has been formatted!"))
-        (message "Error occurred, please check!"))))
-
-
-  (provide 'python-yapf)
-#+end_src
-
-#+RESULTS:
-: python-yapf
-
 #+begin_src emacs-lisp :results silent
   (require 'cl-lib)
 
@@ -210,43 +85,79 @@
 #+end_src
 
 #+begin_src emacs-lisp :outputs silent
-  (defun my-python-save-hook ()
-    (when (eq major-mode 'python-mode) ; 确保仅在Python模式下运行
-      (let ((filename (buffer-file-name)))
-        (when filename
-          (compile (concat "mypy " (shell-quote-argument filename)))))))
+  (defun my-python-xref-find-definitions ()
+    "Python 跳到定义；Eglot 尚未连接时先启动它，避免 M-. 落回 etags。"
+    (interactive)
+    (unless (and (fboundp 'eglot-managed-p) (eglot-managed-p))
+      (condition-case err
+          (call-interactively #'eglot)
+        (error (user-error "Eglot 启动失败：%s" (error-message-string err))))
+      (unless (and (fboundp 'eglot-managed-p) (eglot-managed-p))
+        (user-error "Eglot 未连接，无法跳转定义")))
+    (call-interactively #'xref-find-definitions))
 
-  (add-hook 'python-mode-hook 'hs-minor-mode)
-  (add-hook 'python-mode-hook 'yapf-mode)
-  ;; (global-set-key (kbd "<f8>") 'python-yapf-region)
-  ;; 在你的 python-mode-hook 中添加
   (defun my-python-mode-setup ()
-    (local-set-key (kbd "<f8>") 'python-yapf-region))
-
-  (add-hook 'python-mode-hook 'my-python-mode-setup)
-  ;; (add-hook 'after-save-hook #'my-python-save-hook)
+    ;; F8 键位不变，改用 yapfify（与保存时的 yapf-mode 同一套实现）。
+    (local-set-key (kbd "<f8>") #'yapfify-region-or-buffer)
+    ;; M-. 默认是 xref-find-definitions；在 Python 里包一层，先确保
+    ;; Eglot/jedi 已连接，否则 xref 会回退到 etags 而报找不到定义。
+    (local-set-key (kbd "M-.") #'my-python-xref-find-definitions))
 
   (use-package py-isort
     :ensure t)
 
-  (add-hook 'before-save-hook 'py-isort-buffer)
+  (defun my-python-isort-before-save ()
+    "在 Python buffer 保存前运行 isort；工具不存在时安静跳过。
+`py-isort-before-save' 只认 `python-mode'，这里自己判断 major-mode，
+所以 python-ts-mode 也能用。"
+    (when (and (derived-mode-p 'python-mode 'python-ts-mode)
+               (executable-find "isort"))
+      (condition-case err
+          (py-isort-buffer)
+        (error (message "isort 失败: %s" (error-message-string err))))))
+
+  (defun my-python-yapf-maybe ()
+    "yapf 存在时才启用保存前格式化，避免缺工具时保存直接失败。"
+    (when (executable-find yapfify-executable)
+      (yapf-mode 1)))
+
+  ;; isort 先加入 before-save-hook，保证在 yapf 之前运行；
+  ;; 否则刚格式化好的 import 又会被 isort 改一遍。
+  (dolist (hook '(python-mode-hook python-ts-mode-hook))
+    (add-hook hook 'hs-minor-mode)
+    (add-hook hook (lambda ()
+                     (add-hook 'before-save-hook
+                               #'my-python-isort-before-save nil t)))
+    (add-hook hook #'my-python-yapf-maybe)
+    (add-hook hook #'my-python-mode-setup))
 #+end_src
 
 #+begin_src emacs-lisp :outputs silent
   ;; 1) 进入 Python buffer 自动启动 Eglot
   (add-hook 'python-mode-hook #'eglot-ensure)
+  (add-hook 'python-ts-mode-hook #'eglot-ensure)
   ;; Emacs 29+ 若启用 tree-sitter，也顺手加上：
   ;; (with-eval-after-load 'python
   ;;   (when (boundp 'python-ts-mode)
   ;;     (add-hook 'python-ts-mode-hook #'eglot-ensure)))
 
   ;; 2) 指定 Python 用 jedi-language-server（而不是 pyright/pylsp）
+  (defun my-jedi-language-server-program ()
+    "jedi-language-server 可执行文件：优先 PATH，其次常见安装位置。"
+    (or (executable-find "jedi-language-server")
+        (let ((candidate (expand-file-name
+                          "~/.opt/python/bin/jedi-language-server")))
+          (when (file-executable-p candidate) candidate))
+        "jedi-language-server"))
+
   (with-eval-after-load 'eglot
     (add-to-list 'eglot-server-programs
-                 '((python-mode python-ts-mode)
-                   . ("jedi-language-server"
+                 `((python-mode python-ts-mode)
+                   . (,(my-jedi-language-server-program)
                       :initializationOptions
-                      (:workspace (:extraPaths ["src"])
+                      ;; "." 让 tests/ 这类项目根下的包也能被 Jedi 解析；
+                      ;; "src" 用于 src 布局的 learnpython 包。
+                      (:workspace (:extraPaths ["src" "."])
                        :completion (:resolveEagerly t)
                        :diagnostics (:enable t))))))
 
@@ -256,4 +167,201 @@
   ;;   (add-hook 'before-save-hook #'eglot-format-buffer -10 t))
   ;; (add-hook 'eglot-managed-mode-hook #'my/eglot-format-on-save)
 
+#+end_src
+
+#+begin_src emacs-lisp
+  ;; ============================================================
+  ;; 未使用 import 提示（只诊断，不修改文件、不挂保存钩子）
+  ;; ============================================================
+  ;; Flymake 的 legacy proc 后端只适用于老式 flymake 配置；它会在 Python
+  ;; buffer 里尝试找 init 函数并报 "Can't find a suitable init function"。
+  ;; 全局移除它（本配置没有老式 flymake 后端）。
+  (with-eval-after-load 'flymake-proc
+    (remove-hook 'flymake-diagnostic-functions 'flymake-proc-legacy-flymake))
+
+  ;; Emacs 29 自带的 python-flymake 默认跑 pyflakes，但 Eglot 接管 buffer
+  ;; 时会把 `flymake-diagnostic-functions' 替换成只有 eglot-flymake-backend，
+  ;; 未使用 import 的提示因此被顶掉。这里显式把 python-flymake 加回来，
+  ;; 并把命令收窄成 flake8 的 F401（只报未使用 import）。
+  (defun my-python-unused-import-command ()
+    "返回可用的未使用 import 检查命令；没有工具时返回 nil。
+优先用项目 .venv 里的 flake8，其次 PATH 上的 flake8，最后 pyflakes。
+flake8 只选 F401；pyflakes 从 stdin 读源码。"
+    (let* ((root (or (my-find-project-root) default-directory))
+           (venv-flake8 (expand-file-name ".venv/bin/flake8" root))
+           (venv-pyflakes (expand-file-name ".venv/bin/pyflakes" root)))
+      (cond
+       ((file-executable-p venv-flake8)
+        (list venv-flake8 "--select=F401" "-"))
+       ((executable-find "flake8")
+        '("flake8" "--select=F401" "-"))
+       ((file-executable-p venv-pyflakes)
+        (list venv-pyflakes))
+       ((executable-find "pyflakes")
+        '("pyflakes"))
+       (t nil))))
+
+  (defun my-python-setup-unused-import-flymake ()
+    "在 Python buffer 里启用未使用 import 的 Flymake 后端。
+只产生诊断，不删除任何 import；Eglot 接管 buffer 后也会重新加回来。"
+    (when (derived-mode-p 'python-mode 'python-ts-mode)
+      (let ((cmd (my-python-unused-import-command)))
+        (if cmd
+            (progn
+              (setq-local python-flymake-command cmd)
+              ;; 默认解析器支持 flake8/pyflakes 的 `stdin:line:col: ...'；
+              ;; 默认 msg-alist 把含 "unused" 的消息标成 warning。
+              (add-hook 'flymake-diagnostic-functions #'python-flymake nil t)
+              (flymake-mode 1)
+              (flymake-start))
+          (remove-hook 'flymake-diagnostic-functions #'python-flymake t)))))
+
+  (add-hook 'python-mode-hook #'my-python-setup-unused-import-flymake)
+  (add-hook 'python-ts-mode-hook #'my-python-setup-unused-import-flymake)
+  (add-hook 'eglot-managed-mode-hook
+            (lambda ()
+              (when (and (fboundp 'eglot-managed-p)
+                         (eglot-managed-p))
+                (my-python-setup-unused-import-flymake))))
+#+end_src
+
+#+begin_src emacs-lisp
+  ;; ============================================================
+  ;; import 语句里空前缀也触发 Corfu
+  ;; ============================================================
+  ;; corfu-auto-prefix 默认是 1：刚敲完 `from tests.util import ' 时还没有
+  ;; 前缀字符，所以不会自动弹补全。这个 advice 只在 Python 的 import 行
+  ;; 把该限制临时降到 0，不影响其它上下文。
+  (defun my-python-import-context-p ()
+    "当前光标是否紧跟在 Python 的 `import ' 之后。"
+    (and (derived-mode-p 'python-mode 'python-ts-mode)
+         (save-excursion
+           (looking-back
+            "^[ \t]*\\(?:from[ \t]+[^ \t\n]+[ \t]+import\\|import\\)[ \t]+"
+            (line-beginning-position)))))
+
+  (defun my-corfu-python-import-prefix (orig fun &optional prefix)
+    "在 Python import 行允许空前缀自动补全，其余上下文保持原值。
+Corfu 2.x 之后 prefix 由调用方显式传入，因此这里直接传 0。"
+    (if (and (my-python-import-context-p)
+             (not (eq prefix t)))
+        (funcall orig fun 0)
+      (funcall orig fun prefix)))
+
+  (with-eval-after-load 'corfu
+    (advice-add 'corfu--capf-wrapper :around
+                #'my-corfu-python-import-prefix))
+#+end_src
+
+#+begin_src emacs-lisp
+  ;; ============================================================
+  ;; pytest：跑测试 + 调试测试
+  ;; ============================================================
+  ;; 为什么装 python-pytest：Emacs 29 没有内置 pytest 支持（python-pytest.el 是
+  ;; Emacs 30 才进内置的），MELPA 上这份是同作者维护的版本。
+  ;; 它本身不认 venv / uv（项目管理器只认 projectile），所以下面按项目挑调用方式。
+  ;; 调试复用 dape + nvim mason 里的 debugpy-adapter（自带 venv 的独立 launcher，
+  ;; 不需要往项目里装 debugpy），和 C++ 侧复用 codelldb 是同一个思路。
+
+  (use-package python-pytest
+    :ensure t)
+
+  (defun my-python-pytest-executable ()
+    "按项目挑一个能用的 pytest 调用方式：
+1. .venv/bin/pytest 存在 → 直接用它（uv 建的 venv 也覆盖）
+2. 有 uv.lock 但没 venv → \"uv run pytest\"
+3. 都没有 → 交给 PATH 上的 pytest
+python-pytest 是把它拼进 `sh -c \"...\"` 里跑的，所以多词命令也没问题。"
+    (let* ((root (or (my-find-project-root) default-directory))
+           (venv-pytest (expand-file-name ".venv/bin/pytest" root)))
+      (cond
+       ((file-executable-p venv-pytest) venv-pytest)
+       ((file-exists-p (expand-file-name "uv.lock" root)) "uv run pytest")
+       (t "pytest"))))
+
+  (defun my-python-test-run ()
+    "跑光标处的测试；带前缀参数（C-u C-c C-t）时改为弹出 pytest 选项菜单。
+光标在非测试文件里时，python-pytest 自己会去找对应的测试文件和测试函数。"
+    (interactive)
+    (if current-prefix-arg
+        (call-interactively #'python-pytest-dispatch)
+      (call-interactively #'python-pytest-run-def-or-class-at-point-dwim)))
+
+  (defun my-python-test-nodeid ()
+    "光标所在测试的 pytest node id，形如 \"tests/test_main.py::test_foo\"；
+不在测试函数/测试类里时返回 nil。
+只认当前文件本身就是测试文件的情况；想从 src/ 里调试，先打开对应的测试文件。"
+    (let* ((file (buffer-file-name))
+           (func (python-info-current-defun))
+           (root (or (my-find-project-root) default-directory))
+           (leaf (car (last (split-string (or func "") "\\.")))))
+      (when (and file func (string-match-p "\\`\\(test[_A-Z]\\|Test\\)" leaf))
+        (format "%s::%s"
+                (file-relative-name file root)
+                (replace-regexp-in-string "\\." "::" func)))))
+
+  (defun my-debugpy-adapter ()
+    "debugpy 的 DAP adapter：优先 PATH，其次 nvim mason 里那份。"
+    (or (executable-find "debugpy-adapter")
+        (let ((mason (expand-file-name "~/.local/share/nvim/mason/bin/debugpy-adapter")))
+          (when (file-executable-p mason) mason))
+        "debugpy-adapter"))
+
+  (defun my-python-interpreter ()
+    "项目的解释器：优先 .venv/bin/python，否则 PATH 上的 python3。"
+    (let* ((root (or (my-find-project-root) default-directory))
+           (venv-python (expand-file-name ".venv/bin/python" root)))
+      (or (and (file-executable-p venv-python) venv-python)
+          (executable-find "python3")
+          "python3")))
+
+  (defun my-python-test-debug (nodeid)
+    "用调试器跑测试 NODEID（形如 \"tests/test_main.py::test_foo\"）。
+会话由 dape + debugpy 驱动（:module pytest），可以在测试里下断点单步。"
+    (interactive (list (or (my-python-test-nodeid)
+                           (user-error "光标不在测试里（函数名要以 test_ 开头，类要以 Test 开头）"))))
+    (let ((adapter (my-debugpy-adapter)))
+      (unless (executable-find adapter)
+        (user-error "找不到 debugpy-adapter：%s" adapter))
+      (dape (append (list :request "launch"
+                          :type "python"
+                          :module "pytest"
+                          :args (vector nodeid)
+                          :python (my-python-interpreter)
+                          :cwd (or (my-find-project-root) default-directory)
+                          ;; 输出留在 Emacs 里，不另开终端窗口
+                          :console "internalConsole"
+                          ;; 允许跟进标准库/第三方代码（和 nvim 侧习惯一致）
+                          :justMyCode nil)
+                    (list 'ensure #'dape-ensure-command
+                          'command adapter
+                          ;; 只监听本地回环：调试器等于远程代码执行入口，
+                          ;; 不要用 dape 内置配置里的 0.0.0.0（那会暴露到整个局域网）
+                          'command-args '("--host" "127.0.0.1" "--port" :autoport)
+                          'port :autoport)))))
+
+  (defun my-python-pytest-setup ()
+    "python buffer 的 pytest 设置：挑调用方式 + 绑键（键位与 C++ 侧保持一致）。"
+    (setq-local python-pytest-executable (my-python-pytest-executable))
+    ;; projectile 会把 Python 项目判成 generic 类型（它不认 pyproject.toml），
+    ;; 于是 python-pytest 拿不到 test 文件命名规则、直接报
+    ;; "Cannot determine a test file name ... for project type 'generic'"。
+    ;; 置 nil 让它走自己的 test_*.py / *_test.py 约定。
+    (setq-local python-pytest-preferred-project-manager nil)
+    ;; 项目根不能指望 project-current：本配置的 projectile 根目录探测只认
+    ;; CMake/Makefile 等标记，Python 文件会落到 tests/ 或 src/ 子目录。
+    ;; python-pytest 自带的 override 优先级最高，直接固定成 my-find-project-root；
+    ;; 同时修正输出 buffer 里用的项目名，避免显示成 *pytest*<tests>。
+    (let ((root (my-find-project-root)))
+      (setq-local python-pytest-project-root-override root)
+      (setq-local python-pytest-project-name-override
+                  (file-name-nondirectory (directory-file-name root))))
+    (local-set-key (kbd "C-c C-t") 'my-python-test-run)       ; 跑光标处测试（C-u 弹选项菜单）
+    (local-set-key (kbd "C-c C-v") 'python-pytest)            ; 跑全部（C-u 可编辑命令行）
+    (local-set-key (kbd "C-c C-r") 'python-pytest-repeat)     ; 重跑上一条
+    (local-set-key (kbd "C-c C-y") 'my-python-test-debug)     ; 调试光标处测试
+    (local-set-key (kbd "C-c C-m") 'my-debug-quit))           ; 退出调试会话
+
+  (add-hook 'python-mode-hook #'my-python-pytest-setup)
+  (add-hook 'python-ts-mode-hook #'my-python-pytest-setup)
 #+end_src

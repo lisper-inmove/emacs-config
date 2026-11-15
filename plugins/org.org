@@ -4,6 +4,12 @@
   (setq org-ditaa-jar-path "~/.emacs.d/jars/ditaa0_9.jar")
   (global-set-key (kbd "<f9>") 'org-agenda)
 
+  ;; Org agenda 的文件位置。目前没有现成的 org 文件，统一放到 ~/org；
+  ;; org-agenda-files 支持目录，Org 会展开其中的 .org 文件。
+  (setq org-directory "~/org")
+  (make-directory org-directory t)
+  (setq org-agenda-files (list org-directory))
+
   (org-babel-do-load-languages
    'org-babel-load-languages
    '(
@@ -32,14 +38,10 @@
 #+begin_src emacs-lisp
   (use-package org-bullets
     :ensure t
-    :config
-    (add-hook 'org-mode-hook
-              (lambda ()
-                (if (display-graphic-p)
-                    (org-bullets-mode 1))
-                )
-              )
-    )
+    :defer t
+    :hook (org-mode . (lambda ()
+                        (when (display-graphic-p)
+                          (org-bullets-mode 1)))))
 #+end_src
 #+begin_src emacs-lisp
   (setq org-html-text-markup-alist

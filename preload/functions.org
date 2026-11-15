@@ -1,15 +1,6 @@
 #+STARTUP: indent
 #+PROPERTY: header-args :results silent
 
-#+begin_src emacs-lisp :results none
-  (defun split-name (s)
-        (split-string
-         (let ((case-fold-search nil))
-       (downcase
-        (replace-regexp-in-string "\\([a-z]\\)\\([A-Z]\\)" "\\1 \\2" s)))
-         "[^A-Za-z0-9]+"))
-#+end_src
-
 #+BEGIN_SRC emacs-lisp
   (defun copy-current-line ()
     ;; 复制当前行
@@ -38,30 +29,6 @@
       (search-backward (char-to-string c) (line-beginning-position) nil 1))
   (global-set-key (kbd "C-c b") 'i/backward-char)
   (global-set-key (kbd "C-c f") 'i/forward-char)
-#+END_SRC
-
-#+BEGIN_SRC emacs-lisp
-  (defun my/capitalize-first-char (&optional string)
-    "Capitalize only the first character of the input STRING."
-    (when (and string (> (length string) 0))
-      (let ((first-char (substring string nil 1))
-            (rest-str   (substring string 1)))
-        (concat (capitalize first-char) rest-str))))
-#+END_SRC
-
-#+BEGIN_SRC emacs-lisp
-  (defun my/string-to-camelbak (string)
-    "把'_'分割的字符转成驼峰,并从第二个开始首字母大写"
-    (let ((s (split-string string "_"))
-          (result "")
-          (first t))
-      (progn
-        (dolist (var s)
-          (if first
-              (setq result (concat result var))
-            (setq result (concat result (capitalize var))))
-          (setq first nil)))
-      result))
 #+END_SRC
 
 #+begin_src emacs-lisp
@@ -111,13 +78,6 @@
     (org-sort-entries nil ?f #'my/org-sort-key))
 #+end_src
 
-* camecase
-#+begin_src emacs-lisp :results none
-  (defun camelcase  (s) (mapconcat 'capitalize (split-name s) ""))
-  (defun dasherize  (s) (mapconcat 'downcase   (split-name s) "-"))
-  (defun underscore (s) (mapconcat 'downcase   (split-name s) "_"))
-#+end_src
-
 * my-ansi-term
 #+begin_src emacs-lisp
   (defun my/ansi-term (name)
@@ -140,4 +100,46 @@
           (call-interactively 'v-resize))
        (t (push key unread-command-events))))
   (global-set-key (kbd "C-c +") 'v-resize)
+#+end_src
+
+* project root
+#+begin_src emacs-lisp
+  ;; 项目根目录探测：C/C++、Python 与 projectile 共用这一份实现。
+  (defun my-find-project-root (&optional dir)
+    "查找项目根目录，优先使用 CMakeLists.txt。
+  DIR 缺省为当前 buffer 的文件目录；projectile 会显式传入目录。"
+    (let* ((start (file-name-as-directory
+                   (expand-file-name
+                    (or dir
+                        (and buffer-file-name
+                             (file-name-directory buffer-file-name))
+                        default-directory))))
+           (dir start)
+           (root nil)
+           (max-depth 10))
+      (while (and (not root)
+                  (not (string= dir "/"))
+                  (> max-depth 0))
+        (cond
+         ((file-exists-p (expand-file-name "CMakeLists.txt" dir))
+          (setq root dir))
+         ((file-exists-p (expand-file-name "compile_commands.json" dir))
+          (setq root dir))
+         ((file-exists-p (expand-file-name ".projectile" dir))
+          (setq root dir))
+         ((file-exists-p (expand-file-name ".project-root" dir))
+          (setq root dir))
+         ;; Python 项目（LearnPython 之类）；只在 Python buffer 里认这些标记，
+         ;; 否则 CMake 项目里的 third_party/python/ 会被误判成项目根。
+         ((and (or (derived-mode-p 'python-mode 'python-ts-mode)
+                   (and buffer-file-name
+                        (string-match-p "\\.pyw?\\'" buffer-file-name)))
+               (seq-some (lambda (f) (file-exists-p (expand-file-name f dir)))
+                         '("pyproject.toml" "setup.py" "setup.cfg"
+                           "uv.lock" "requirements.txt")))
+          (setq root dir))
+         (t
+          (setq dir (file-name-directory (directory-file-name dir)))
+          (setq max-depth (1- max-depth)))))
+      (or root start)))
 #+end_src
