@@ -260,7 +260,8 @@
 
 #+begin_src emacs-lisp :outputs silent
   ;; pytest: C-c t 打开 transient 菜单
-  ;; (t 全部 / f 当前文件 / d 当前函数 / x 上次失败 / r 重复 / g 断点调试)
+  ;; (t 全部 / f 当前文件 / d 当前函数 / x 上次失败 / r 重复
+  ;;  g 断点调试 / P 性能剖析)
   ;;
   ;; 当前 Emacs 构建没有 tree-sitter 支持，但 treesit.el 仍可加载，
   ;; 包会误判 (featurep 'treesit) 为 t，导致 d 调用不存在的
@@ -316,13 +317,45 @@
                   :showReturnValue t
                   :stopOnEntry nil))))
 
+  (defun my-python-pytest-profile ()
+    "用 cProfile 运行光标所在的 pytest 测试并打印性能热点。"
+    (interactive)
+    (require 'python-pytest)
+    (unless (buffer-file-name)
+      (user-error "当前 buffer 没有关联文件"))
+    (let* ((root (python-pytest--project-root))
+           (python (expand-file-name ".venv/bin/python" root))
+           (file (python-pytest--relative-file-name (buffer-file-name)))
+           (node-id (python-pytest--node-id-def-or-class-at-point))
+           (profile (make-temp-file "pytest-profile-" nil ".prof"))
+           (stats-code
+            (format (concat "import pstats; "
+                            "s=pstats.Stats(%s).strip_dirs(); "
+                            "print('== cumulative (top 30) =='); "
+                            "s.sort_stats('cumulative').print_stats(30); "
+                            "print('== tottime (top 20) =='); "
+                            "s.sort_stats('tottime').print_stats(20)")
+                    (prin1-to-string profile)))
+           (command
+            (concat (shell-quote-argument python)
+                    " -m cProfile -o " (shell-quote-argument profile)
+                    " -m pytest --no-cov --color=no "
+                    (shell-quote-argument (format "%s::%s" file node-id))
+                    "; " (shell-quote-argument python)
+                    " -c " (shell-quote-argument stats-code))))
+      (unless (file-executable-p python)
+        (user-error "找不到 %s，请先运行 uv sync" python))
+      (python-pytest--run-command :command command :edit current-prefix-arg)))
+
   (with-eval-after-load 'python
     (define-key python-mode-map (kbd "C-c t") #'python-pytest-dispatch)
     (when (boundp 'python-ts-mode-map)
       (define-key python-ts-mode-map (kbd "C-c t") #'python-pytest-dispatch)))
 
-  ;; 在 pytest 菜单中加 g：调试当前测试函数
+  ;; 在 pytest 菜单中加 g：调试当前测试函数；P：cProfile 性能剖析
   (with-eval-after-load 'python-pytest
     (transient-append-suffix 'python-pytest-dispatch "f"
-      '("g" "debug test at point" my-python-pytest-debug)))
+      '("g" "debug test at point" my-python-pytest-debug))
+    (transient-append-suffix 'python-pytest-dispatch "g"
+      '("P" "profile test at point (cProfile)" my-python-pytest-profile)))
 #+end_src

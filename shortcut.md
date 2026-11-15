@@ -215,6 +215,7 @@ Magit 界面内常用默认键（未在配置中修改）：
 |---|---|
 | `C-c t` | 打开 pytest transient 菜单 |
 | `C-c t g` | 用 dape + debugpy 断点调试当前测试函数 |
+| `C-c t P` | 用 cProfile 剖析当前测试函数 |
 | `F8` | `python-yapf-region` 格式化（**覆盖了全局 F8 的 Treemacs**） |
 
 ### 7.2 Python 内置模式键（未修改，仍然可用）
@@ -246,6 +247,7 @@ Magit 界面内常用默认键（未在配置中修改）：
 | `d` | 当前函数（dwim） |
 | `D` | 当前函数（非 dwim） |
 | `g` | 断点调试当前函数 |
+| `P` | 用 cProfile 剖析当前函数，输出 cumulative / tottime 排行 |
 
 参数开关（在菜单中切换，再按运行键执行）：
 
@@ -277,6 +279,29 @@ Magit 界面内常用默认键（未在配置中修改）：
 | `-f` | 失败后循环运行（looponfail） |
 
 > `d` 的 treesit 版本当前被配置禁用（本 Emacs 构建没有 tree-sitter 支持），所以 `d` 使用经典解析路径。
+
+### 7.4 性能剖析（`C-c t P`）
+
+1. 光标停在测试函数内，按 `C-c t P`。
+2. 命令用项目 `.venv/bin/python` 执行：
+
+   ```
+   python -m cProfile -o <临时文件>.prof -m pytest --no-cov --color=no '<file>::<test>'
+   ```
+
+3. 运行结束后在 `*pytest*` 缓冲区输出两份排行：
+   - `== cumulative (top 30) ==`：累计耗时（包含子调用），用来找整体最慢的调用链
+   - `== tottime (top 20) ==`：函数自身耗时，用来找自身最耗时的函数
+4. 命令回显中会显示临时 `.prof` 文件路径，可继续用 pstats 分析：
+
+   ```
+   python -m pstats /tmp/pytest-profile-xxxx.prof
+   ```
+
+   进入后可用 `sort cumulative`、`stats 30` 等命令。
+5. `--no-cov` 会关闭 pytest-cov，避免覆盖率统计干扰耗时数据，所以剖析输出里没有覆盖率报告。
+
+> 简单测试的耗时主要来自 pytest/importlib 启动开销；剖析较重的测试更有参考价值。
 
 ---
 
@@ -433,6 +458,6 @@ Org 常用默认键（未修改）：
 | `plugins/markdown.org` | Markdown `C-c C-e` |
 | `postload/corfu.org` | Corfu 弹窗键 |
 | `program-language/cpp.org` | C/C++ 局部键 |
-| `program-language/python.org` | Python `F8`、`C-c t`、pytest 调试 |
+| `program-language/python.org` | Python `F8`、`C-c t`、pytest 调试、cProfile 性能剖析 |
 
 > 本文只覆盖配置层显式设置的键和主要第三方包入口；Helm、Ivy、Magit、Treemacs、Org 等包的完整内部键表非常庞大，按上表方法在对应缓冲区中查询即可。
