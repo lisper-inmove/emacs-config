@@ -8,34 +8,40 @@
     (setq projectile-cmake-presets t)
     )
 
-  (defun my-get-project-root ()
-    "获取当前项目的根目录（基于当前文件所在目录，不使用 .git）"
+  (defun my-get-project-root (&optional dir)
+    "获取当前项目的根目录（基于当前文件所在目录，不使用 .git）。
+DIR 非空时使用 DIR，否则使用当前文件所在目录或 `default-directory'。"
     (let* ((current-file (buffer-file-name))
-           (current-dir (if current-file
-                            (file-name-directory current-file)
-                          default-directory))
+           ;; 必须展开为绝对路径：`default-directory' 可能是
+           ;; \"~/.emacs.d/\" 这样的相对写法，走到 \"~\" 后
+           ;; `file-name-directory' 会返回 nil。
+           (current-dir
+            (file-name-as-directory
+             (expand-file-name
+              (or dir
+                  (and current-file (file-name-directory current-file))
+                  default-directory
+                  "~/"))))
            (root-dir current-dir)
            (found nil))
 
       ;; 向上查找直到找到标志文件
-      (while (and (not found)
-                  (not (string= root-dir "/")))
-        (cond
-         ;; 检查是否有 CMakeLists.txt
-         ((file-exists-p (expand-file-name "CMakeLists.txt" root-dir))
-          (setq found root-dir))
-         ;; 检查是否有 compile_commands.json
-         ((file-exists-p (expand-file-name "compile_commands.json" root-dir))
-          (setq found root-dir))
-         ;; 检查是否有 .projectile 标记文件
-         ((file-exists-p (expand-file-name ".projectile" root-dir))
-          (setq found root-dir))
-         ;; 检查是否有 Makefile
-         ((file-exists-p (expand-file-name "Makefile" root-dir))
-          (setq found root-dir))
-         ;; 如果没有找到，向上一层
-         (t
-          (setq root-dir (file-name-directory (directory-file-name root-dir))))))
+      ;; C/C++ 用 CMake/Makefile，Python 用 pyproject.toml 等清单文件
+      (let ((markers '("CMakeLists.txt" "compile_commands.json" ".projectile" "Makefile"
+                       "pyproject.toml" "setup.py" "setup.cfg" "requirements.txt"
+                       "Pipfile" "poetry.lock" "pdm.lock" "uv.lock" "tox.ini")))
+        (while (and (not found)
+                    (not (string= root-dir "/")))
+          (if (seq-some (lambda (marker)
+                          (file-exists-p (expand-file-name marker root-dir)))
+                        markers)
+              (setq found root-dir)
+            ;; 如果没有找到，向上一层；到达文件系统根目录时停止
+            (let ((parent (file-name-directory
+                           (directory-file-name root-dir))))
+              (if (or (null parent) (string= parent root-dir))
+                  (setq root-dir "/")
+                (setq root-dir parent))))))
 
       ;; 如果找到，返回根目录，否则返回当前目录
       (if found
@@ -66,8 +72,7 @@
               (lambda (&optional dir)
                 "自定义项目根目录检测（不使用 .git）"
                 (interactive)
-                (let ((dir (or dir default-directory)))
-                  (my-get-project-root))))
+                (my-get-project-root dir)))
 
   ;; 或者只修改 projectile 的行为
   (setq projectile-project-root-functions

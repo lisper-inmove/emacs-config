@@ -257,3 +257,72 @@
   ;; (add-hook 'eglot-managed-mode-hook #'my/eglot-format-on-save)
 
 #+end_src
+
+#+begin_src emacs-lisp :outputs silent
+  ;; pytest: C-c t 打开 transient 菜单
+  ;; (t 全部 / f 当前文件 / d 当前函数 / x 上次失败 / r 重复 / g 断点调试)
+  ;;
+  ;; 当前 Emacs 构建没有 tree-sitter 支持，但 treesit.el 仍可加载，
+  ;; 包会误判 (featurep 'treesit) 为 t，导致 d 调用不存在的
+  ;; treesit-language-available-p 而报错。显式使用经典解析路径。
+  (with-eval-after-load 'python-pytest
+    (setq python-pytest-use-treesit nil))
+
+  ;; uv 项目用 `uv run pytest'，避免全局 pytest 找不到项目依赖
+  (defun my-python-pytest-setup ()
+    "Use `uv run pytest' when the current project has a uv.lock."
+    (when (locate-dominating-file default-directory "uv.lock")
+      (setq-local python-pytest-executable "uv run pytest")))
+
+  (add-hook 'python-mode-hook #'my-python-pytest-setup)
+  (add-hook 'python-ts-mode-hook #'my-python-pytest-setup)
+
+  ;; ============================================================
+  ;; dape 可视化断点调试（项目 .venv 需安装 debugpy）
+  ;; ============================================================
+  (use-package dape
+    :ensure t
+    :config
+    ;; 左侧 fringe/边距点击切换断点
+    (dape-breakpoint-global-mode 1))
+
+  (defun my-python-pytest-debug ()
+    "用 dape + debugpy 调试光标所在的 pytest 测试函数。"
+    (interactive)
+    (require 'dape)
+    (require 'python-pytest)
+    (unless (buffer-file-name)
+      (user-error "当前 buffer 没有关联文件"))
+    (let* ((root (python-pytest--project-root))
+           (python (expand-file-name ".venv/bin/python" root))
+           (file (python-pytest--relative-file-name (buffer-file-name)))
+           (node-id (python-pytest--node-id-def-or-class-at-point)))
+      (unless (file-executable-p python)
+        (user-error "找不到 %s，请先运行 uv sync" python))
+      (unless (zerop (process-file python nil nil nil "-c" "import debugpy.adapter"))
+        (user-error "%s 缺少 debugpy，请运行 uv add --dev debugpy" python))
+      (dape (list 'command python
+                  'command-args '("-m" "debugpy.adapter" "--host" "0.0.0.0"
+                                  "--port" :autoport)
+                  'port :autoport
+                  :request "launch"
+                  :type "python"
+                  :cwd root
+                  :module "pytest"
+                  :args (vector "--color=no"
+                                (format "%s::%s" file node-id))
+                  :justMyCode nil
+                  :console "integratedTerminal"
+                  :showReturnValue t
+                  :stopOnEntry nil))))
+
+  (with-eval-after-load 'python
+    (define-key python-mode-map (kbd "C-c t") #'python-pytest-dispatch)
+    (when (boundp 'python-ts-mode-map)
+      (define-key python-ts-mode-map (kbd "C-c t") #'python-pytest-dispatch)))
+
+  ;; 在 pytest 菜单中加 g：调试当前测试函数
+  (with-eval-after-load 'python-pytest
+    (transient-append-suffix 'python-pytest-dispatch "f"
+      '("g" "debug test at point" my-python-pytest-debug)))
+#+end_src
