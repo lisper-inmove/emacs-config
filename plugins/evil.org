@@ -1,0 +1,7 @@
+#+begin_src emacs-lisp
+;; -*- lexical-binding: t; -*-
+  (use-package evil
+    :ensure t
+    :init
+    (evil-mode 1))
+#+end_src
