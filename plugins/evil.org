@@ -16,6 +16,12 @@
 
   ;; 这些 buffer 自己有一套字母键（treemacs 的 n/E/R、magit 的 s/u/c、dired 的 d/h），
   ;; 在 normal 态会和 evil 的运动/操作键撞车，所以整批保持 Emacs 态。
+  ;; 状态可见性：modeline 标签 + 光标形状。
+  ;; 终端（window-system=nil）不能可靠改光标形状（DECSCUSR 支持与否取决于终端），
+  ;; 所以只在图形帧下设形状；终端靠标签 <N>/<I>/<V>/<E>/<M> 分辨状态。
+  (defconst my-evil-cursor-shapes '(box bar box)
+    "图形帧下给 normal / insert / visual 三态用的光标形状，不含颜色。")
+
   (defconst my-evil-emacs-state-modes
     '(treemacs-mode helm-major-mode magit-mode dired-mode ibuffer-mode special-mode help-mode)
     "初始状态固定为 emacs 的 major mode 列表。")
@@ -29,6 +35,16 @@
     ;; 这里显式钉住，免得将来默认值变了把 ivy/helm 的 C-n/C-p/RET 吞掉。
     (evil-want-minibuffer nil)
     :config
+    (setq evil-normal-state-tag "<N>"
+          evil-insert-state-tag "<I>"
+          evil-visual-state-tag "<V>"
+          evil-emacs-state-tag "<E>"
+          evil-motion-state-tag "<M>")
+    (when (display-graphic-p)
+      (pcase-let ((`(,normal ,insert ,visual) my-evil-cursor-shapes))
+        (setq evil-normal-state-cursor (list normal)
+              evil-insert-state-cursor (list insert)
+              evil-visual-state-cursor (list visual))))
     (dolist (map my-evil-open-state-maps)
       (dolist (key my-evil-open-prefix-keys)
         (define-key (symbol-value map) (kbd key) nil)))
