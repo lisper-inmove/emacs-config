@@ -1,22 +1,46 @@
 #+begin_src emacs-lisp
+;; -*- lexical-binding: t; -*-
   (use-package treemacs
     :ensure t
+    :custom
+    ;; 注意：treemacs 里没有 treemacs-side 和 treemacs-icon-theme 这两个变量
+    ;; （elpa/treemacs-*/ 全目录 grep 无定义），动态 setq 不报错但等于没设。
+    ;; 表示左右位置的是 treemacs-position，取值 'left 或 'right。
+    (treemacs-position 'left)
+    ;; 宽度（单位：字符数）
+    (treemacs-width 35)
+    ;; 只有一个子目录的目录链折叠成一行，最长折叠 3 层
+    (treemacs-collapse-dirs 3)
+    ;; .git 目录不显示
+    (treemacs-hide-dot-git-directory t)
+    ;; 缩进参考 nvim neo-tree 的 indent_marker（U+2502 “│”）。
+    ;; treemacs 默认 treemacs-indentation=2、treemacs-indentation-string=" "，
+    ;; 即每级 2 个空格，看不见层级线。indentation 设成 1、重复串换成 3 字符的
+    ;; “│  ”后，每级缩进就是 “│  ”、“│  │  ”、“│  │  │  ”（实测 treemacs--get-indentation）。
+    ;; 不用 treemacs-indent-guide-mode：它把串设成 " ┃ "（空格开头），
+    ;; 实测终端下节点整批消失；且它依赖的 treemacs-indent-guide-style 只有 'line/'block 两种。
+    (treemacs-indentation 1)
+    (treemacs-indentation-string (propertize "│  " 'face 'font-lock-comment-face))
     :config
     ;; 开启自动跟随当前打开的文件（在树中高亮并展开路径）
     (treemacs-follow-mode t)
-    ;; 开启文件监控，当文件系统变化时自动刷新树
+    ;; 开启文件监控，当文件系统变化时自动刷新树（本机 inotify 可用）
     (treemacs-filewatch-mode t)
-    ;; 设置 Treemacs 显示在左侧（可设为 'right）
-    (setq treemacs-side :left)
-    ;; 设置宽度（单位：字符数）
-    (setq treemacs-width 35)
     ;; 全局绑定快捷键，用 F8 或你习惯的键来切换 Treemacs 窗口
     (global-set-key (kbd "<f8>") 'treemacs)
-    (setq treemacs-icon-theme 'nerd-icons))
+    ;; 终端版（--with-x=no，window-system=nil）没有 PNG 也没有 fringe：
+    ;; treemacs 自己会退回 TUI 图标（treemacs--should-use-tui-icons? 返回 t），
+    ;; 但 TUI 图标取自当前 treemacs 主题；doom-themes 建的 "doom-atom" 主题
+    ;; 只给了 nerd-icons 字形、没给 :fallback，所以终端里目录节点的 +/- 全变成空格。
+    ;; 这里改用 plugins/nerd-icons.org 里按 nvim 建的 "nvim-mini" 主题（目录节点用 neo-tree 的折叠/展开字形）。
+    (unless (display-graphic-p)
+      (treemacs-load-theme "nvim-mini")))
 
   (add-to-list 'projectile-project-root-files-bottom-up ".project-root")
 
-  ;; (可选) 如果你想要更好的图标支持，安装 nerd-icons 或 all-the-icons
+  ;; (可选) 图形界面下的图标主题；本机 fc-list 里没有任何 Nerd Font，
+  ;; 而且终端帧不能按字形换字体，所以纯终端下用不上，推迟到需要时再加载。
   (use-package nerd-icons
-    :ensure t)
+    :ensure t
+    :defer t)
 #+end_src

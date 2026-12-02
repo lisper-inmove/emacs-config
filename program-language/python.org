@@ -1,4 +1,5 @@
 #+begin_src emacs-lisp :outputs silent
+;; -*- lexical-binding: t; -*-
   (defun python-yapf-revert-buffer-keep-undo (&rest -)
     "Revert buffer but keep undo history."
     (interactive)

@@ -1,4 +1,5 @@
 #+begin_src emacs-lisp
+;; -*- lexical-binding: t; -*-
   ;; ;; 基础：安装并全局启用
   ;; (use-package flycheck
   ;;   :ensure t

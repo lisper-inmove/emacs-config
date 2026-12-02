@@ -1,4 +1,5 @@
 #+begin_src emacs-lisp
+;; -*- lexical-binding: t; -*-
 ;;; corfu-quick.el --- Quick keys for Corfu -*- lexical-binding: t -*-
 
 ;; Copyright (C) 2022-2025 Free Software Foundation, Inc.

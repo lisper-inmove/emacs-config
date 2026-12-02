@@ -2,6 +2,7 @@
   npm install -g dockerfile-language-server-nodejs
 #+end_src
 #+begin_src emacs-lisp
+;; -*- lexical-binding: t; -*-
   ;; (use-package dockerfile-mode
   ;;   :hook (dockerfile-mode . lsp)
   ;;   )

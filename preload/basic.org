@@ -2,6 +2,7 @@
 #+PROPERTY: header-args :results silent
 
 #+BEGIN_SRC emacs-lisp
+;; -*- lexical-binding: t; -*-
   (dolist
       (key '("\C-b" "\C-o" "\C-p" "\C-q"
              "\C-t" "\C-v" "\C-z" "\C-f" "\C-r"
@@ -14,19 +15,14 @@
   (fset 'yes-or-no-p 'y-or-n-p)
   ;; 括号匹配
   (show-paren-mode t)
-  ;; 不要菜单栏
-  (menu-bar-mode -1)
-  ;; 不要工具栏
-
-  (if (equal (getenv "ENABLE_GUI") "true")
-      (tool-bar-mode -1))
-
-  (tool-bar-mode -1)
-
-  ;;
-  ;; 不要滚动条
-  (if (boundp 'x-toolkit-scroll-bars)
-      (scroll-bar-mode -1))
+  ;; 不要菜单栏 / 工具栏 / 滚动条
+  ;; 纯终端构建里 tool-bar-mode、scroll-bar-mode（还有 set-fringe-mode）是
+  ;; void-function：它们定义在 lisp/tool-bar.el、lisp/scroll-bar.el，不带 X 的
+  ;; pdmp 不预载。交互式 tty 下 tool-bar-mode 会被顺带加载而可用，但 --batch
+  ;; 下直接调用会报 void-function，把整个 org-babel-load-file 中断掉，
+  ;; 后面的 plugins/program-language/postload 全都不会加载。所以用 fboundp 保护。
+  (dolist (fn '(menu-bar-mode tool-bar-mode scroll-bar-mode))
+    (when (fboundp fn) (funcall fn -1)))
   ;; 状态栏显示时间
   (display-time-mode t)
   ;;状态栏显示列号

@@ -1,0 +1,164 @@
+* nerd-icons（按本机 nvim 的图标配置对齐）
+
+实测依据（都是这台机器上跑出来的）：
+
+- nvim 侧唯一的图标插件是 =mini.icons=（=/.config/nvim/lazy-lock.json=）；浏览器是
+  neo-tree（=lua/config/options.lua= 里 =vim.g.lazyvim_explorer = "neo-tree"=，
+  =lua/plugins/neotree.lua= 只改了 width/position/filtered_items，没动图标），
+  所以 neo-tree 的图标就是它 =lua/neo-tree/defaults.lua= 的默认值。
+- 图标与颜色的取法：=MiniIcons.get("file", name)= 给出字形和高亮组，=nvim_get_hl()= 给 hex；
+  另外在 pty 里真跑一次 neo-tree，抓它实际输出的码点。
+- 再反查到 Emacs：在 =elpa/nerd-icons-*/data/nerd-icons-data-*.el= 里搜同一码点 ="\x码点"=，
+  得到的 =nf-*= 名字就是 nerd-icons 里的等价图标。
+
+| 文件 | nvim 码点 | Emacs 等价图标名 | mini.icons 组 / hex |
+|---|---|---|---|
+| .c | U+F0671 | nf-md-language_c | MiniIconsBlue #82aaff |
+| .h | U+F0AF5 | nf-md-alpha_h | Purple #fca7ea |
+| .cpp | U+F0672 | nf-md-language_cpp | Azure #0db9d7 |
+| .py | U+F0320 | nf-md-language_python | Yellow #ffc777 |
+| .org | U+E633 | nf-custom-orgmode | Cyan #4fd6be |
+| .md | U+F0354 | nf-md-language_markdown | Grey #c8d3f5 |
+| .json | U+F0626 | nf-md-code_json | Yellow #ffc777 |
+| .sh | U+E691 | nf-seti-shell | Grey #c8d3f5 |
+| .el | U+E6B0 | nf-custom-common_lisp | Grey #c8d3f5 |
+| .rs | U+F1617 | nf-md-language_rust | Orange #ff966c |
+| .txt / .log | U+F09AA / U+F0214 | nf-md-text_long / nf-md-file | Yellow / Grey |
+| .yaml/.yml | U+E6A8 | nf-seti-yml | Purple #fca7ea |
+| Makefile / CMakeLists.txt | U+F1064 | nf-md-tools | Grey / Orange |
+| Dockerfile | U+F0868 | nf-md-docker | Blue #82aaff |
+| .gitignore | U+F02A2 | nf-md-git | Purple #fca7ea |
+| 目录（neo-tree 默认） | U+E5FF / U+E5FE | nf-custom-folder / nf-custom-folder_open | - |
+| 折叠 / 展开 | U+F460 / U+F47C | nf-oct-chevron_right / nf-oct-chevron_down | NeoTreeExpander |
+| 空目录 / 已修改 | U+F0256 / U+F444 | nf-md-folder_outline / nf-oct-dot_fill | - |
+
+neo-tree 的缩进标默认是 =indent_marker= │ U+2502、=last_indent_marker= └ U+2514；
+ Emacs 这边对应的是 =treemacs-indent-guide-mode=（=treemacs-indent-guide-style= 取
+ ='line= 用 ┃，取 ='block= 用 ██）。
+
+#+begin_src emacs-lisp
+;; -*- lexical-binding: t; -*-
+  ;; mini.icons 的 8 个基础色（nvim_get_hl 在本机实测的 hex）
+  (defface my-nvim-icon-blue   '((t (:foreground "#82aaff"))) "mini.icons MiniIconsBlue")
+  (defface my-nvim-icon-azure  '((t (:foreground "#0db9d7"))) "mini.icons MiniIconsAzure")
+  (defface my-nvim-icon-purple '((t (:foreground "#fca7ea"))) "mini.icons MiniIconsPurple")
+  (defface my-nvim-icon-yellow '((t (:foreground "#ffc777"))) "mini.icons MiniIconsYellow")
+  (defface my-nvim-icon-cyan   '((t (:foreground "#4fd6be"))) "mini.icons MiniIconsCyan")
+  (defface my-nvim-icon-grey   '((t (:foreground "#c8d3f5"))) "mini.icons MiniIconsGrey")
+  (defface my-nvim-icon-orange '((t (:foreground "#ff966c"))) "mini.icons MiniIconsOrange")
+  (defface my-nvim-icon-green  '((t (:foreground "#c3e88d"))) "mini.icons MiniIconsGreen")
+
+  ;; 条目格式照 nerd-icons-extension-icon-alist：(键 字形函数 图标名 :face FACE)
+  ;; 以 ^ 开头的是按整文件名匹配，treemacs 用不上（它的键是小写扩展名），只在 nerd-icons 侧生效
+  (defconst my-nvim-icon-entries
+    '(("c"          nerd-icons-mdicon  "nf-md-language_c"        :face my-nvim-icon-blue)
+      ("h"          nerd-icons-mdicon  "nf-md-alpha_h"           :face my-nvim-icon-purple)
+      ("cpp"        nerd-icons-mdicon  "nf-md-language_cpp"      :face my-nvim-icon-azure)
+      ("hpp"        nerd-icons-mdicon  "nf-md-language_cpp"      :face my-nvim-icon-azure)
+      ("py"         nerd-icons-mdicon  "nf-md-language_python"   :face my-nvim-icon-yellow)
+      ("org"        nerd-icons-sucicon "nf-custom-orgmode"       :face my-nvim-icon-cyan)
+      ("md"         nerd-icons-mdicon  "nf-md-language_markdown" :face my-nvim-icon-grey)
+      ("json"       nerd-icons-mdicon  "nf-md-code_json"         :face my-nvim-icon-yellow)
+      ("sh"         nerd-icons-sucicon "nf-seti-shell"           :face my-nvim-icon-grey)
+      ("el"         nerd-icons-sucicon "nf-custom-common_lisp"   :face my-nvim-icon-grey)
+      ("rs"         nerd-icons-mdicon  "nf-md-language_rust"     :face my-nvim-icon-orange)
+      ("txt"        nerd-icons-mdicon  "nf-md-text_long"         :face my-nvim-icon-yellow)
+      ("log"        nerd-icons-mdicon  "nf-md-file"              :face my-nvim-icon-grey)
+      ("dockerfile" nerd-icons-mdicon  "nf-md-docker"            :face my-nvim-icon-blue)
+      ("yaml"       nerd-icons-sucicon "nf-seti-yml"             :face my-nvim-icon-purple)
+      ("yml"        nerd-icons-sucicon "nf-seti-yml"             :face my-nvim-icon-purple)
+      ("^Makefile$" nerd-icons-mdicon  "nf-md-tools"             :face my-nvim-icon-grey)
+      ("^Dockerfile$" nerd-icons-mdicon "nf-md-docker"           :face my-nvim-icon-blue)
+      ("^\\.gitignore$" nerd-icons-mdicon "nf-md-git"            :face my-nvim-icon-purple)))
+  ;; treemacs 的键是小写扩展名/文件名，所以这几个单独列
+  (defconst my-nvim-icon-treemacs-filenames
+    '(("makefile"       nerd-icons-mdicon "nf-md-tools"  :face my-nvim-icon-grey)
+      ("cmake"          nerd-icons-mdicon "nf-md-tools"  :face my-nvim-icon-orange)
+      ("cmakelists.txt" nerd-icons-mdicon "nf-md-tools"  :face my-nvim-icon-orange)
+      ("dockerfile"     nerd-icons-mdicon "nf-md-docker" :face my-nvim-icon-blue)
+      ("gitignore"      nerd-icons-mdicon "nf-md-git"    :face my-nvim-icon-purple)))
+
+  ;; 覆盖 nerd-icons-extension-icon-alist：它查表是从前往后取第一个匹配，
+  ;; 所以已有条目按位置替换，没有的前置。
+  (defun my-nvim-icon-apply ()
+    (dolist (e my-nvim-icon-entries)
+      (let ((pos (seq-position nerd-icons-extension-icon-alist
+                               (lambda (row)
+                                 (and (listp row) (string= (car row) (car e)))))))
+        (if (integerp pos)
+            (setf (nth pos nerd-icons-extension-icon-alist) e)
+          (add-to-list 'nerd-icons-extension-icon-alist e)))))
+
+  ;; 给 treemacs 建一个跟 neo-tree 长一样的主题：
+  ;; GUI 图标用 nerd-icons 的字形（带 :family），TUI fallback 用同一串字形（由终端字体渲染）
+  (defun my-nvim-icon-define-treemacs-theme ()
+    (treemacs-create-theme "nvim-mini"
+      :extends "Default"
+      :config
+      (progn
+        (treemacs-create-icon
+          :icon (nerd-icons-octicon "nf-oct-chevron_down" :face 'treemacs-term-node-face)
+          :fallback (propertize "\xf47c" 'face 'treemacs-term-node-face)
+          :extensions (dir-open))
+        (treemacs-create-icon
+          :icon (nerd-icons-octicon "nf-oct-chevron_right" :face 'treemacs-term-node-face)
+          :fallback (propertize "\xf460" 'face 'treemacs-term-node-face)
+          :extensions (dir-closed))
+        (treemacs-create-icon
+          :icon (nerd-icons-sucicon "nf-custom-folder_open" :face 'treemacs-directory-face)
+          :fallback (propertize "\xe5fe" 'face 'treemacs-directory-face)
+          :extensions (root-open))
+        (treemacs-create-icon
+          :icon (nerd-icons-sucicon "nf-custom-folder" :face 'treemacs-directory-face)
+          :fallback (propertize "\xe5ff" 'face 'treemacs-directory-face)
+          :extensions (root-closed))
+        (my-nvim-icon-fill-theme-icons))))
+
+  (defun my-nvim-icon-fill-theme-icons ()
+    "把 nvim 的图标写进当前 treemacs 主题的两张哈希里。
+    gui 哈希存 " " 带 display 属性（GUI 用），tui 哈希直接存字形（终端由终端字体渲染）。
+    动态键不能走 treemacs-create-icon：那个宏只在 :extensions 是字面列表时才正确展开
+    （实测 :extensions (list (car x)) 会把图标写到键 list 和 (car x) 上，真正的键没被设）。"
+    (let ((gui (treemacs-theme->gui-icons treemacs--current-theme))
+          (tui (treemacs-theme->tui-icons treemacs--current-theme)))
+      (dolist (x (append my-nvim-icon-entries my-nvim-icon-treemacs-filenames))
+        (let ((ext (car x)))
+          (unless (string-prefix-p "^" ext)
+            (let ((icon (funcall (nth 1 x) (nth 2 x) :face (nth 4 x))))
+              (ht-set! gui (downcase ext) (propertize " " 'display icon))
+              (ht-set! tui (downcase ext) icon)))))
+      ;; treemacs 的 Default 主题对常见目录名另有 src-closed/docs-open 这类键，TUI 值是 +/-，
+      ;; 会把上面的 chevron 盖掉；neo-tree 对所有目录用同一对折叠/展开字形，这里一并改掉。
+      (let ((collapsed (nerd-icons-octicon "nf-oct-chevron_right" :face 'treemacs-term-node-face))
+            (expanded (nerd-icons-octicon "nf-oct-chevron_down" :face 'treemacs-term-node-face)))
+        (dolist (dir (list "src" "test" "bin" "build" "git" "github" "public" "private"
+                           "temp" "tmp" "readme" "docs" "screenshots" "icons"))
+          (dolist (pair (list (cons "-closed" collapsed) (cons "-open" expanded)))
+            (let ((key (concat dir (car pair)))
+                  (glyph (cdr pair)))
+              (ht-set! tui key glyph)
+              (ht-set! gui key (propertize " " 'display glyph))))))))
+
+  (use-package nerd-icons
+    :ensure t
+    :defer t
+    :custom
+    (nerd-icons-color-icons t)          ; 彩色图标，跟 nvim 一样
+    (nerd-icons-scale-factor 1.0)
+    (nerd-icons-default-adjust 0.0)
+    ;; nerd-icons-font-family 只对 GUI 帧有意义（终端帧不能按字形换字体）。
+    ;; 本机 fontconfig 里没有任何 Nerd Font（fc-list 查过），真要用 GUI 图标得先
+    ;; M-x nerd-icons-install-fonts；终端下这些字形能显示，靠的是终端模拟器自己的
+    ;; 字体是 Nerd Font —— 同一个终端里 nvim 显示这些字形是正常的。
+    :config
+    (my-nvim-icon-apply))
+
+  ;; 主题注册必须放在顶层：nerd-icons 是 :defer 的，如果这段写在 use-package 的 :config 里面，
+  ;; 钩子注册得太晚（treemacs 早就加载完了），实测主题会退回 "Default"。
+  (with-eval-after-load 'treemacs
+    (require 'nerd-icons)
+    (my-nvim-icon-define-treemacs-theme)
+    (treemacs-load-theme "nvim-mini"))
+#+end_src
+
+#+RESULTS:

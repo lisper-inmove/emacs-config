@@ -6,6 +6,7 @@
 #+end_verse
 
 #+begin_src emacs-lisp
+;; -*- lexical-binding: t; -*-
   (require 'ox-publish)
   (require 'htmlize)
 

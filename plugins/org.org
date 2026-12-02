@@ -1,4 +1,5 @@
 #+begin_src emacs-lisp
+;; -*- lexical-binding: t; -*-
   (if (string> org-version "9.2")
       (require 'org-tempo))
   (setq org-ditaa-jar-path "~/.emacs.d/jars/ditaa0_9.jar")

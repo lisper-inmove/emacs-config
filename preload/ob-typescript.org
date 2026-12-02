@@ -1,4 +1,5 @@
 #+begin_src emacs-lisp
+;; -*- lexical-binding: t; -*-
   ;;; ob-typescript.el --- org-babel functions for typescript evaluation
 
   ;; Copyright (C) 2015 KURASHIKI Satoru

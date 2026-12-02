@@ -5,6 +5,7 @@
   # https://www.rust-lang.org/tools/install
 #+end_src
 #+begin_src emacs-lisp
+;; -*- lexical-binding: t; -*-
   ;; (use-package rust-mode
   ;;   :ensure t
   ;;   :hook ((rust-mode . flycheck-mode)

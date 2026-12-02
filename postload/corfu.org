@@ -1,4 +1,5 @@
 #+begin_src emacs-lisp :outputs silent
+;; -*- lexical-binding: t; -*-
   ;;; --- Corfu 基础 ---
   (require 'corfu)
   (setq corfu-auto t

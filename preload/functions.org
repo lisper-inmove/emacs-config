@@ -2,6 +2,7 @@
 #+PROPERTY: header-args :results silent
 
 #+begin_src emacs-lisp :results none
+;; -*- lexical-binding: t; -*-
   (defun split-name (s)
         (split-string
          (let ((case-fold-search nil))

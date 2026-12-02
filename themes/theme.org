@@ -1,5 +1,6 @@
 * monokai
 #+BEGIN_SRC emacs-lisp
+;; -*- lexical-binding: t; -*-
   ;; (use-package monokai-theme
   ;;   :config
   ;;   (load-theme 'monokai t))
@@ -11,21 +12,31 @@
     :custom
     ;; Global settings (defaults)
     (doom-themes-enable-bold t)   ; if nil, bold is universally disabled
-    (doom-themes-enable-italic t) ; if nil, italics is universally disabled
-    ;; for treemacs users
+    (doom-themes-enable-italic t) ; 终端也支持：infocmp xterm-256color 里 sitm=\E[3m
+    ;; for treemacs users（只对图形界面有意义，见下面 :config 里的守卫）
     (doom-themes-treemacs-theme "doom-atom") ; use "doom-colors" for less minimal icon theme
     :config
     ;; (load-theme 'doom-one t)
     (load-theme 'doom-material t)
 
     ;; Enable flashing mode-line on errors
+    ;; 终端也支持：infocmp xterm-256color 里 blink=\E[5m
     (doom-themes-visual-bell-config)
-    ;; Enable custom neotree theme (nerd-icons must be installed!)
-    (doom-themes-neotree-config)
-    ;; or for treemacs users
-    (doom-themes-treemacs-config)
     ;; Corrects (and improves) org-mode's native fontification.
-    (doom-themes-org-config))
+    (doom-themes-org-config)
+
+    ;; Enable custom neotree theme (nerd-icons must be installed!)
+    ;; 没装 neotree，这个调用实际上什么都不做（它内部是 with-eval-after-load 'neotree）
+    ;; (doom-themes-neotree-config)
+
+    ;; or for treemacs users
+    ;; 终端帧（window-system=nil）用不上：这个函数只加 4 个钩子
+    ;;   line-spacing（按像素算，TUI 行高固定）、define-fringe-bitmap（TUI 没有 fringe）、
+    ;;   variable-pitch 标签（TUI 只有一个字体）、tab-width，
+    ;; 并且会建一个只有 nerd-icons 字形、没有 TUI fallback 的 "doom-atom" 图标主题，
+    ;; 实测结果就是终端里 treemacs 目录节点的 +/- 标记变成空格。
+    (when (display-graphic-p)
+      (doom-themes-treemacs-config)))
 #+end_src
 
 #+RESULTS:

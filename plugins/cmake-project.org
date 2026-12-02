@@ -1,4 +1,5 @@
 #+begin_src emacs-lisp
+;; -*- lexical-binding: t; -*-
   ;;; cmake-project.el --- Integrates CMake build process with Emacs
 
   ;; Copyright (C) 2012, 2013 Alexander Lamaison
