@@ -14,12 +14,27 @@
   (defconst my-evil-open-state-maps '(evil-normal-state-map evil-motion-state-map)
     "需要让开上述键的 evil 状态 keymap。")
 
+  ;; 这些 buffer 自己有一套字母键（treemacs 的 n/E/R、magit 的 s/u/c、dired 的 d/h），
+  ;; 在 normal 态会和 evil 的运动/操作键撞车，所以整批保持 Emacs 态。
+  (defconst my-evil-emacs-state-modes
+    '(treemacs-mode helm-major-mode magit-mode dired-mode ibuffer-mode special-mode help-mode)
+    "初始状态固定为 emacs 的 major mode 列表。")
+
   (use-package evil
     :ensure t
     :init
     (evil-mode 1)
+    :custom
+    ;; evil 默认就不接管 minibuffer（evil-want-minibuffer 为 nil，见 evil-vars.el:2056）；
+    ;; 这里显式钉住，免得将来默认值变了把 ivy/helm 的 C-n/C-p/RET 吞掉。
+    (evil-want-minibuffer nil)
     :config
     (dolist (map my-evil-open-state-maps)
       (dolist (key my-evil-open-prefix-keys)
-        (define-key (symbol-value map) (kbd key) nil))))
+        (define-key (symbol-value map) (kbd key) nil)))
+    (dolist (mode my-evil-emacs-state-modes)
+      (evil-set-initial-state mode 'emacs))
+    ;; minibuffer 必须是 insert 态：ivy（swiper/counsel）和 helm 靠 C-n/C-p/RET 导航，
+    ;; 一旦被 modal 劫持就无法选候选项。
+    (evil-set-initial-state 'minibuffer-mode 'insert))
 #+end_src
