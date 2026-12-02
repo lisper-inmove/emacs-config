@@ -34,6 +34,10 @@
     ;; evil 默认就不接管 minibuffer（evil-want-minibuffer 为 nil，见 evil-vars.el:2056）；
     ;; 这里显式钉住，免得将来默认值变了把 ivy/helm 的 C-n/C-p/RET 吞掉。
     (evil-want-minibuffer nil)
+    ;; evil 2026 版把 C-u 默认留给 Emacs 的 prefix-arg（evil-want-C-u-scroll 默认 nil）。
+    ;; 这里要的是 vim 式翻页：normal 态 C-u / C-d 上下半屏。代价：normal 态用 C-u 打
+    ;; universal argument 不再可用（数字计数直接写 5j 这类形式，insert 态里 C-u 照旧）。
+    (evil-want-C-u-scroll t)
     :config
     (setq evil-normal-state-tag "<N>"
           evil-insert-state-tag "<I>"

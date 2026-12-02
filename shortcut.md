@@ -41,7 +41,7 @@
 
 - evil 的 normal / motion 态里 **`C-f`、`C-b`、`C-w`、`C-n`、`C-p` 已被让开**（置 nil），
   所以 `C-f b/s/a/p` 前缀、`C-w`（`kill-region`）、`C-n`/`C-p`（git-gutter）在 normal 态照旧。
-- normal 态翻页改用 **`C-u` / `C-d`**（不是 `C-b`/`C-f`）。
+- normal 态翻页用 **`C-u` / `C-d`**（上下半屏；evil 默认把 `C-u` 留给 Emacs 的 prefix-arg，本配置用 `(evil-want-C-u-scroll t)` 改成 vim 式翻页）。代价：normal 态里 `C-u` 不再是 universal argument，计数直接写 `5j` 这种形式，insert 态里 `C-u` 照旧。
 - `C-o` 与 `C-i` 现在是 evil 的跳转后退 / 前进（`C-o` 之前在本配置里是解绑状态）。
 - minibuffer 不受 modal 管理（`evil-want-minibuffer` 为 nil），swiper/ivy/helm 的 `C-n`/`C-p`/`RET` 照旧。
 - 代价：normal 态里 `C-n`/`C-p` 不再是 evil 的重复粘贴（`evil-paste-pop`），粘贴用 `p` / `P`。
