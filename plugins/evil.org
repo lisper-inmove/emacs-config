@@ -1,7 +1,25 @@
 #+begin_src emacs-lisp
 ;; -*- lexical-binding: t; -*-
+  ;; evil 的 normal/motion 态默认会吃掉下面这些键，而它们在 ~/.emacs.d 里另有用途：
+  ;;   C-f  —— plugins/helm.org 的前缀（C-f b/s/a/p）、plugins/find-file-project.org 的 C-f p
+  ;;   C-b  —— preload/basic.org 已解绑，但 evil 会用 C-b 翻页；翻页改用 evil 的 C-u/C-d
+  ;;   C-w  —— 保留 Emacs 的 kill-region，normal 态下用 y/d 复制删除即可
+  ;; C-o 本来就是解绑状态，留给 evil 当 jumplist 后退（配 C-i 前进）。
+  ;; C-n / C-p 实测（lookup-key evil-normal-state-map）默认是 evil-paste-pop-next / evil-paste-pop，
+  ;; 会盖掉 plugins/git-gutter.org 的 C-n/C-p（git-gutter:next-hunk / previous-hunk）。
+  ;; 让开它们的代价：normal 态里不能用 C-n/C-p 重复粘贴（vim 里也很少用，粘贴用 p/P）。
+  (defconst my-evil-open-prefix-keys '("C-f" "C-b" "C-w" "C-n" "C-p")
+    "evil 的各状态 keymap 里必须置 nil 的键，好让 ~/.emacs.d 现有前缀键照旧。")
+
+  (defconst my-evil-open-state-maps '(evil-normal-state-map evil-motion-state-map)
+    "需要让开上述键的 evil 状态 keymap。")
+
   (use-package evil
     :ensure t
     :init
-    (evil-mode 1))
+    (evil-mode 1)
+    :config
+    (dolist (map my-evil-open-state-maps)
+      (dolist (key my-evil-open-prefix-keys)
+        (define-key (symbol-value map) (kbd key) nil))))
 #+end_src
