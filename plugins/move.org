@@ -135,3 +135,103 @@ visual / search。设计与取舍见
       (?% . my-move-jump-matching))
     "move mode 接管的八个键：字符码 → motion 命令。")
 #+end_src
+
+** 派发层：my-move-mode、豁免表、封锁与让路
+
+#+begin_src emacs-lisp
+;; -*- lexical-binding: t; -*-
+  (defconst my-move-exempt-modes
+    '(treemacs-mode magit-mode dired-mode helm-major-mode ibuffer-mode special-mode help-mode)
+    "这些 major mode 的字母本身就是命令，move mode 完全不接管它们。")
+
+  (defvar my-move--hint-shown nil
+    "封锁提示是否已经显示过；每次开启 move mode 时重置。")
+
+  (defun my-move--exempt-p ()
+    "当前上下文是否完全豁免 move mode。
+isearch 与 corfu 补全用的是 `minor-mode-map-alist`，优先级低于我们的
+`emulation-mode-map-alists` 条目，所以必须在这里显式放行，否则搜索串和
+补全输入会被封锁。"
+    (or (minibufferp)
+        (and (boundp 'isearch-mode) isearch-mode)
+        (and (boundp 'completion-in-region-mode) completion-in-region-mode)
+        (memq major-mode my-move-exempt-modes)))
+
+  (defun my-move--original-binding (key)
+    "KEY 在「我们自己的 keymap 之外」的绑定：命令、keymap 或 nil。"
+    (let ((maps (delq my-move-mode-map (current-active-maps))))
+      (lookup-key (make-composed-keymap maps global-map) (vector key))))
+
+  (defun my-move--motion-for (key)
+    (cdr (assq key my-move-motion-alist)))
+
+  (defun my-move--decision (key)
+    "统一派发规则（spec 的派发表），纯判定无副作用。
+返回 'motion / 'block / 'exit / 'through / 'prefix。"
+    (let ((orig (my-move--original-binding key)))
+      (cond
+       ;; 原绑定是前缀 keymap：后续键照旧
+       ((keymapp orig) 'prefix)
+       ;; 豁免上下文：字母照原样
+       ((my-move--exempt-p) 'through)
+       ;; 字母本来就是真实命令（magit / treemacs 的本地绑定）：让路
+       ;; 注意 self-insert-command 也是 commandp，必须排除，否则 motion 永远接不上
+       ((and (commandp orig) (not (eq orig 'self-insert-command))) 'through)
+       ;; 字母只是自插（或没绑定）：八个 motion 接管，i 关闭，其余封锁
+       ((or (null orig) (eq orig 'self-insert-command))
+        (cond
+         ((my-move--motion-for key) 'motion)
+         ((eq key ?i) 'exit)
+         (t 'block)))
+       (t 'block))))
+
+  (defun my-move--through (key)
+    "交回原绑定：是命令就调用命令，否则自插。"
+    (let ((orig (my-move--original-binding key)))
+      (if (commandp orig)
+          (call-interactively orig)
+        (call-interactively 'self-insert-command))))
+
+  (defun my-move--block (key)
+    "不写入，只提示一次，避免刷屏。"
+    (unless my-move--hint-shown
+      (message "move mode：%c 不写入（按 i 打字，C-q 插入字面字符）" key)
+      (setq my-move--hint-shown t)))
+
+  (defun my-move-exit ()
+    "关闭 move mode（不插入 i 自身）。"
+    (interactive)
+    (my-move-mode 0))
+
+  (defun my-move--dispatch (key)
+    "按 `my-move--decision` 的判定行动。"
+    (let ((decision (my-move--decision key)))
+      (cond
+       ((eq decision 'motion) (funcall (my-move--motion-for key) (my-move--count)))
+       ((eq decision 'exit) (my-move-exit))
+       ((eq decision 'through) (my-move--through key))
+       ((eq decision 'prefix) (set-transient-map (my-move--original-binding key) t))
+       (t (my-move--block key)))))
+
+  (defvar my-move-mode-map (make-sparse-keymap)
+    "move mode 的 keymap：a–z A–Z $ % 全部接进派发器，C-q 是逃生口。")
+
+  (dolist (k (append (number-sequence ?a ?z) (number-sequence ?A ?Z) (list ?$ ?%)))
+    (define-key my-move-mode-map (vector k)
+      (lambda () (interactive) (my-move--dispatch k))))
+
+  (define-key my-move-mode-map (kbd "C-q") #'quoted-insert)
+
+  (define-minor-mode my-move-mode
+    "纯移动 modal 层：只给 h j k l w e $ % 八个移动键，不提供 operator/visual/search。
+入口是 ESC 加这八个键（见 `my-move-esc-entries`），关闭用 i。"
+    :global t
+    :lighter " <M>"
+    :keymap my-move-mode-map
+    (when my-move-mode
+      (setq my-move--hint-shown nil)))
+
+  ;; 挂到 emulation-mode-map-alists 的末尾：优先级高于 minor-mode-map-alist
+  ;; （isearch）与 local map，但让路给 viper / cua / bind-key 的 override-global。
+  (add-to-list 'emulation-mode-map-alists (cons 'my-move-mode my-move-mode-map) 'append)
+#+end_src
