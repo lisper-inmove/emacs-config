@@ -1,0 +1,137 @@
+#+STARTUP: indent
+#+PROPERTY: header-args :results silent
+
+* my-move-mode
+
+自建的最小 modal 层：只提供 `h j k l w e $ %` 八个纯移动键，不提供 operator /
+visual / search。设计与取舍见
+`docs/superpowers/specs/2026-12-03-move-mode-design.md`。
+
+** motion 层：8 个可独立调用的移动命令**
+
+#+begin_src emacs-lisp
+;; -*- lexical-binding: t; -*-
+  (defun my-move--class (c)
+    "把字符 C 归成 keyword / space / other 三类（nil 表示 EOB）。
+空白判定走在 `char-syntax` 之前：换行在 c-mode 语法表里是 `>`（注释结束符），
+按 `char-syntax` 会被归进 other，词运动就不会跨行。"
+    (cond
+     ((null c) nil)
+     ((memq c '(?\s ?\t ?\n ?\r ?\f)) 'space)
+     ((memq (char-syntax c) '(?w ?_)) 'keyword)
+     (t 'other)))
+
+  (defun my-move--skip-class (cls)
+    "沿 point 跳过与 CLS 同类的一段字符。"
+    (while (and (not (eobp)) (eq (my-move--class (char-after)) cls))
+      (forward-char)))
+
+  (defun my-move--run-end (pos)
+    "从 POS（某段的首字符）返回该段最后一个字符的 position（不移动光标）。"
+    (save-excursion
+      (goto-char pos)
+      (my-move--skip-class (my-move--class (char-after)))
+      (max pos (1- (point)))))
+
+  (defun my-move--count ()
+    "当前 prefix argument 的整数计数：无 → 1，`C-u` → 4，数字 → 该数，`C--` → -1。"
+    (let ((arg current-prefix-arg))
+      (cond
+       ((null arg) 1)
+       ((eq arg '-) -1)
+       ((integerp arg) arg)
+       ((consp arg) (car arg))
+       (t 1))))
+
+  (defun my-move-right (n)
+    "向右 N 个字符，停在逻辑行尾（换行符之前），不跨行。"
+    (interactive "p")
+    (forward-char (min n (- (line-end-position) (point)))))
+
+  (defun my-move-left (n)
+    "向左 N 个字符，停在逻辑行首，不跨行。"
+    (interactive "p")
+    (forward-char (- (min n (- (point) (line-beginning-position))))))
+
+  (defun my-move-down (n)
+    "向下 N 个显示行（折行的长行逐行走），保留列。"
+    (interactive "p")
+    (vertical-motion n))
+
+  (defun my-move-up (n)
+    "向上 N 个显示行。"
+    (interactive "p")
+    (vertical-motion (- n)))
+
+  (defun my-move-word-forward (n)
+    "vim 的 w：到下一个词（或下一段标点）的起点，空白跳过。"
+    (interactive "p")
+    (dotimes (_ n)
+      (my-move--skip-class (my-move--class (char-after)))
+      (my-move--skip-class 'space)))
+
+  (defun my-move-word-end (n)
+    "vim 的 e：落到当前词的最后一个字符上；已在词尾则落到下一个词的词尾。"
+    (interactive "p")
+    (dotimes (_ n)
+      (let ((cls (my-move--class (char-after))))
+        (let ((target
+               (cond
+                ;; EOB：原地不动
+                ((null cls) nil)
+                ;; 落在空白上：越过空白，落到下一段末尾
+                ((eq cls 'space)
+                 (save-excursion
+                   (my-move--skip-class 'space)
+                   (unless (eobp) (my-move--run-end (point)))))
+                ;; 还在段内：跳到本段末尾
+                ((eq cls (my-move--class (char-after (1+ (point)))))
+                 (my-move--run-end (point)))
+                ;; 已在段末：前进一格、越过空白、落到下一段末尾
+                (t
+                 (save-excursion
+                   (forward-char)
+                   (my-move--skip-class 'space)
+                   (unless (eobp) (my-move--run-end (point))))))))
+          (when target (goto-char target))))))
+
+  (defun my-move-line-end (n)
+    "当前显示行尾（`move-end-of-line`：`global-visual-line-mode` 开着时折行的长行只到本显示行末尾）。"
+    (interactive "p")
+    (dotimes (_ n) (move-end-of-line nil)))
+
+  (defconst my-move--syntax-open 40
+    "`char-syntax` 对 open 括号返回的类码（即 ?( ）。")
+  (defconst my-move--syntax-close 41
+    "`char-syntax` 对 close 括号返回的类码（即 ?) ）。
+括号类字符（()[]{}）在 c-mode 语法表里都是 open/close，不是 punctuation。")
+
+  (defun my-move--bracket-p (c)
+    "C 是否是语法表里的 open / close 括号。"
+    (and c (memq (char-syntax c) (list my-move--syntax-open my-move--syntax-close))))
+
+  (defun my-move--next-bracket ()
+    "从 point 向后找最近的括号，返回其 position；找不到返回 nil。"
+    (save-excursion
+      (while (and (not (eobp)) (not (my-move--bracket-p (char-after))))
+        (forward-char))
+      (and (not (eobp)) (point))))
+
+  (defun my-move-jump-matching ()
+    "vim 的 %：跳到匹配的括号；光标不在括号上时先向前找最近的括号。
+`scan-lists` 从 open 出发返回匹配 close 之后的位置（故落点 `1-`），
+从 close 之后出发返回匹配 open 的位置（故落点即返回值）。括号不配对时不动。"
+    (interactive)
+    (let* ((from (if (my-move--bracket-p (char-after)) (point) (my-move--next-bracket)))
+           (openp (and from (eq (char-syntax (char-after from)) my-move--syntax-open)))
+           (start (and from (if openp from (1+ from))))
+           (to (and start (condition-case nil (scan-lists start (if openp 1 -1) 0) (error nil)))))
+      (when to
+        (goto-char (if openp (1- to) to)))))
+
+  (defconst my-move-motion-alist
+    '((?h . my-move-left) (?l . my-move-right) (?j . my-move-down) (?k . my-move-up)
+      (?w . my-move-word-forward) (?e . my-move-word-end) (?$ . my-move-line-end)
+      (?% . my-move-jump-matching))
+    "move mode 接管的八个键：字符码 → motion 命令。")
+#+end_src
