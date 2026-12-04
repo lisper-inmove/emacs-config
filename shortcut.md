@@ -35,16 +35,13 @@
 - 上下行移动请用方向键 `↑` / `↓`（或 `M-x next-line` / `M-x previous-line`）。
 - 字符前后移动请用方向键 `←` / `→`（`C-b` / `C-f` 已不可用；`C-f` 是前缀键）。
 
-### 1.1 evil-mode（见第 14 节）
+### 1.1 模态编辑（当前未启用）
 
-已启用 `evil-mode`（`plugins/evil.org`），normal 态提供 vim 运动键；方向键照旧可用。
+`evil-mode` 已于 2026-12-04 卸除，上面的原生按键全部按「无 modal 层」生效。
 
-- evil 的 normal / motion 态里 **`C-f`、`C-b`、`C-w`、`C-n`、`C-p` 已被让开**（置 nil），
-  所以 `C-f b/s/a/p` 前缀、`C-w`（`kill-region`）、`C-n`/`C-p`（git-gutter）在 normal 态照旧。
-- normal 态翻页用 **`C-u` / `C-d`**（上下半屏；evil 默认把 `C-u` 留给 Emacs 的 prefix-arg，本配置用 `(evil-want-C-u-scroll t)` 改成 vim 式翻页）。代价：normal 态里 `C-u` 不再是 universal argument，计数直接写 `5j` 这种形式，insert 态里 `C-u` 照旧。
-- `C-o` 与 `C-i` 现在是 evil 的跳转后退 / 前进（`C-o` 之前在本配置里是解绑状态）。
-- minibuffer 不受 modal 管理（`evil-want-minibuffer` 为 nil），swiper/ivy/helm 的 `C-n`/`C-p`/`RET` 照旧。
-- 代价：normal 态里 `C-n`/`C-p` 不再是 evil 的重复粘贴（`evil-paste-pop`），粘贴用 `p` / `P`。
+后续方案见 `docs/superpowers/specs/2026-12-03-move-mode-design.md`（自建 `my-move-mode`，
+只提供 `h j k l w e $ %` 纯移动，不提供 operator / visual / search）；在该模式落地之前，
+本仓库没有任何 modal 按键层。
 
 ---
 
@@ -434,9 +431,7 @@ Org 常用默认键（未修改）：
 - **`C-p` / `C-n` 被 git-gutter 全局占用**，上下行请用方向键。
 - `C-c p` 是 Projectile 前缀，`C-x C-a` 是 dape 前缀；在 Python 缓冲区中，`C-c t` 打开 pytest transient 菜单。
 - 延迟加载的包（helm、swiper、counsel、ace-window、git-gutter 等）在启动后约 1–2 秒才生效；刚启动时按 `M-x` 可能还是原生 `execute-extended-command`，按 `C-s` 可能还是 `isearch-forward`。
-- **evil 已让开的键**：normal / motion 态里的 `C-f`、`C-b`、`C-w`、`C-n`、`C-p` 置 nil，让上面这些既有绑定继续生效。
-- **treemacs / magit / dired / ibuffer / helm 缓冲区 / help 缓冲区保持 Emacs 态**（`plugins/evil.org` 的 `my-evil-emacs-state-modes`），它们自己的字母键不变。
-- normal 态 `$` 与 `0` 走**逻辑行**首尾；屏幕行首尾用 `g^` / `g$`（`global-visual-line-mode` 开着时长行会折行，这一处最容易踩）。
+- **没有 modal 按键层**：evil-mode 已于 2026-12-04 卸除，字母键在所有缓冲区都是原生含义。
 
 ---
 
@@ -473,47 +468,5 @@ Org 常用默认键（未修改）：
 | `postload/corfu.org` | Corfu 弹窗键 |
 | `program-language/cpp.org` | C/C++ 局部键 |
 | `program-language/python.org` | Python `F8`、`C-c t`、pytest 调试、cProfile 性能剖析 |
-| `plugins/evil.org` | evil 启用、让开的前缀键、各 buffer 的初始状态、状态标签 |
 
 > 本文只覆盖配置层显式设置的键和主要第三方包入口；Helm、Ivy、Magit、Treemacs、Org 等包的完整内部键表非常庞大，按上表方法在对应缓冲区中查询即可。
-
----
-
-## 14. evil 模式按键
-
-配置在 `plugins/evil.org`。目标只有一个：normal 态用 vim 的运动/操作键，其它一切照旧。
-
-状态显示：modeline 里是 `<N>`（normal）、`<I>`（insert）、`<V>`（visual）、`<E>`（emacs 态）、`<M>`（motion 态）。
-本机终端的 terminfo 没有 DECSCUSR（只有 `civis`/`cnorm`），所以终端里**光标形状不会随状态改变**，靠标签分辨。
-
-### 14.1 已在真实终端会话里实测通过的键
-
-| 按键 | 作用 |
-|---|---|
-| `h j k l` | 左右上下移动 |
-| `w b e` | 词首 / 词尾 |
-| `0` / `$` | 逻辑行首 / 逻辑行尾 |
-| `g^` / `g$` | 屏幕行首 / 屏幕行尾（折行长行用这两个） |
-| `f{char}` | 跳到本行下一个 `{char}`（`F`/`T` 为反向与上次） |
-| `v` + 运动 | visual 选择（例：`v3l` 选三个字符） |
-| `i` `a` `o` / `ESC` | 进 insert 态 / 回 normal 态（insert 态里打字与以前完全一样） |
-| `d w`、`d d` | 删一个词 / 删一行 |
-| `y y`、`p`、`P` | 复制一行 / 粘贴 |
-| `u`、`C-r` | 撤销 / 重做 —— **Emacs 原生 undo 语义**（`evil-undo-system` 为 nil，即 Vanilla undo），不是 vim 的 undo 行为 |
-| `C-o` / `C-i` | 跳转后退 / 前进（jumplist） |
-| `C-u` / `C-d` | 半屏翻页 |
-| `/` `?` | 向前 / 向后搜索 |
-| `:命令` | evil ex 命令入口 |
-
-### 14.2 不随 modal 改变的部分
-
-- `C-s`（swiper）、`C-c a`（counsel-ag）、`M-x`（helm-M-x）、`C-f b/s/a/p`（helm）、`C-f p`（find-file-in-project）、`C-c p`（projectile）、`C-x g`（magit）、`F8`（treemacs）、`C-n`/`C-p`（git-gutter）照旧。
-- C/C++ 缓冲区的 `C-c C-c` 等局部键照旧（evil 不接管 `C-c` 前缀）。
-- treemacs、magit、dired、ibuffer、helm 缓冲区、help/只读缓冲区默认 **emacs 态**，键表与启用 evil 之前一致。
-- minibuffer 完全不被 evil 接管，ivy/helm 的导航键不变。
-
-### 14.3 已知差异与代价
-
-- normal 态 `C-n`/`C-p` 被让给 git-gutter，因此失去 evil 的 `evil-paste-pop`（重复切换粘贴内容）。
-- normal 态 `C-w` 保持 `kill-region`，因此 evil 的 `C-w h/j/k/l` 窗口分割不可用；窗口操作用 `C-x 2`/`C-x 3` 或 `C-c o`（ace-window）。
-- 想要 treemacs / magit / dired 里也用上 vim 键，需要另装 `evil-collection`（当前配置没有装）。
