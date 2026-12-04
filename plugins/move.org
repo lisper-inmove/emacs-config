@@ -117,8 +117,10 @@ visual / search。设计与取舍见
         (forward-char))
       (and (not (eobp)) (point))))
 
-  (defun my-move-jump-matching ()
+  (defun my-move-jump-matching (&optional _n)
     "vim 的 %：跳到匹配的括号；光标不在括号上时先向前找最近的括号。
+计数对本命令无意义（本模式不做「跳到全文 N% 处」），但 `my-move--dispatch`
+统一把计数传给 motion，所以这里接一个并丢掉。
 `scan-lists` 从 open 出发返回匹配 close 之后的位置（故落点 `1-`），
 从 close 之后出发返回匹配 open 的位置（故落点即返回值）。括号不配对时不动。"
     (interactive)
