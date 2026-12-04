@@ -235,3 +235,78 @@ isearch 与 corfu 补全用的是 `minor-mode-map-alist`，优先级低于我们
   ;; （isearch）与 local map，但让路给 viper / cua / bind-key 的 override-global。
   (add-to-list 'emulation-mode-map-alists (cons 'my-move-mode my-move-mode-map) 'append)
 #+end_src
+
+** 入口层：ESC + 八键（八个 Meta 格的锁存命令）
+
+终端里 `ESC h` 与 `M-h` 落在同一个 keymap 槽位（spec 实测依据 1），所以入口就是
+`M-h M-l M-j M-k M-w M-e M-$ M-%` 这八个 Meta 格 —— 它们永久让位给 move mode（spec 硬约束）。
+因为绑在 `global-map` 上，`treemacs-mode-map` / `dired-mode-map` / `magit-status-mode-map` /
+`ibuffer-mode-map` / `ivy-minibuffer-map` 这些 local 与 minor 地图里的同名 Meta 键照旧优先，
+不受影响（让路）。
+
+#+begin_src emacs-lisp
+;; -*- lexical-binding: t; -*-
+  (defconst my-move-esc-entries
+    '((?h . my-move-latch-left) (?l . my-move-latch-right) (?j . my-move-latch-down)
+      (?k . my-move-latch-up) (?w . my-move-latch-word-forward)
+      (?e . my-move-latch-word-end) (?$ . my-move-latch-line-end)
+      (?% . my-move-latch-jump-matching))
+    "ESC+键 入口表：字符码 → 锁存命令，键序与 `my-move-motion-alist` 一致。")
+
+  (defconst my-move--commands (mapcar #'cdr my-move-esc-entries)
+    "八个锁存命令；用来判定「某个 Meta 格有没有被 move mode 占用」。")
+
+  (defun my-move--latch (motion n)
+    "打开 move mode 并执行 MOTION（计数 N）：一次按键 = 进入 + 动一步。"
+    (my-move-mode 1)
+    (funcall motion n))
+
+  (defun my-move-latch-left (n)
+    "ESC h：进入 move mode 并向左。"
+    (interactive "p")
+    (my-move--latch #'my-move-left n))
+
+  (defun my-move-latch-right (n)
+    "ESC l：进入 move mode 并向右。"
+    (interactive "p")
+    (my-move--latch #'my-move-right n))
+
+  (defun my-move-latch-down (n)
+    "ESC j：进入 move mode 并向下。"
+    (interactive "p")
+    (my-move--latch #'my-move-down n))
+
+  (defun my-move-latch-up (n)
+    "ESC k：进入 move mode 并向上。"
+    (interactive "p")
+    (my-move--latch #'my-move-up n))
+
+  (defun my-move-latch-word-forward (n)
+    "ESC w：进入 move mode 并前进 N 个词。"
+    (interactive "p")
+    (my-move--latch #'my-move-word-forward n))
+
+  (defun my-move-latch-word-end (n)
+    "ESC e：进入 move mode 并前进到第 N 个词尾。"
+    (interactive "p")
+    (my-move--latch #'my-move-word-end n))
+
+  (defun my-move-latch-line-end (n)
+    "ESC $：进入 move mode 并到行尾。"
+    (interactive "p")
+    (my-move--latch #'my-move-line-end n))
+
+  (defun my-move-latch-jump-matching ()
+    "ESC %：进入 move mode 并跳到匹配的括号。"
+    (interactive)
+    (my-move-mode 1)
+    (my-move-jump-matching))
+
+  ;; 这八格永久让位（spec 已与用户确认）。被顶掉的 stock 绑定：
+  ;; M-h mark-paragraph、M-l downcase-word、M-j default-indent-new-line、M-k kill-sentence、
+  ;; M-w kill-ring-save、M-e forward-sentence、M-$ ispell-word、M-% query-replace。
+  ;; 其中影响最大的是 M-w（kill-ring-save）与 M-%（query-replace）：
+  ;; 前者可走 M-x kill-ring-save，后者的正则版 C-M-% 仍在。影响面在 Task 5 写进 shortcut.md。
+  (dolist (pair my-move-esc-entries)
+    (global-set-key (kbd (format "M-%c" (car pair))) (cdr pair)))
+#+end_src
