@@ -74,10 +74,10 @@ mode keymap 里每个字母都绑到派发器，派发器按「这个键原本�
 | 键 | 行为 | 实现方向 |
 |----|------|----------|
 | `h` `l` | 左/右一个字符，停在行边界不跨行 | `backward-char` / `forward-char`（用 `bolp`/`eolp` 夹住） |
-| `j` `k` | 上/下一个**显示行**（折行时逐行走，与 vim 一致） | `vertical-motion ±1` |
+| `j` `k` | 上/下一个**显示行**（折行时逐行走，与 vim 一致），保留列 | `line-move ±N`（原计划写 `vertical-motion`，实测它不带 CUR-COL 时不保留列） |
 | `w` | 下一个词的起点 | `right-word` 派生；若标点样本与 vim 不符则自建扫描 |
 | `e` | 当前词的结尾；已在词尾则下一个词的结尾 | 自建（`skip-chars-forward` + `skip-chars-backward` 组合） |
-| `$` | 当前显示行最后一个字符（不含换行） | `move-end-of-line`（`global-visual-line-mode` 开着时即视觉行尾） |
+| `$` | 当前**文本行**最后一个字符（不含换行）—— vim 的 `$` 就是文本行尾，屏幕行尾是 `g$`（不在本模式范围） | `move-end-of-line`（实测它走逻辑行尾，与 vim 的 `$` 一致；原注「visual-line-mode 开着时即视觉行尾」错） |
 | `%` | 跳到匹配的 `( ) { } [ ]`；光标不在括号上时先向前找最近的括号 | `scan-lists` / `forward-sexp`；v1 不做 `#if/#else/#endif` |
 | `i` | 关闭 move mode，不插入 | `my-move-mode 0` |
 

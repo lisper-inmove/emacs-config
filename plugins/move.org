@@ -54,14 +54,17 @@ visual / search。设计与取舍见
     (forward-char (- (min n (- (point) (line-beginning-position))))))
 
   (defun my-move-down (n)
-    "向下 N 个显示行（折行的长行逐行走），保留列。"
+    "向下 N 个显示行（折行的长行逐行走），保留列。
+用 `line-move` 而不是直接调 `vertical-motion`：实测（真终端与批处理一致）
+`vertical-motion` 不带 CUR-COL 时不保留列（从第 3 列下移落到第 0 列），
+而 `line-move` 会算出目标列并保留它；第三个参数 NOERROR 让越界时停下而不报错。"
     (interactive "p")
-    (vertical-motion n))
+    (line-move n 'noerror))
 
   (defun my-move-up (n)
-    "向上 N 个显示行。"
+    "向上 N 个显示行，保留列；到文件开头停下。"
     (interactive "p")
-    (vertical-motion (- n)))
+    (line-move (- n) 'noerror))
 
   (defun my-move-word-forward (n)
     "vim 的 w：到下一个词（或下一段标点）的起点，空白跳过。"

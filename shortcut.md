@@ -17,7 +17,7 @@
 |---|---|---|
 | `C-b` | 未绑定 | 原来的 `backward-char` 被移除 |
 | `C-o` | 未绑定 | 原来的 `open-line` 被移除 |
-| `C-q` | 未绑定 | 原来的 `quoted-insert` 被移除 |
+| `C-q` | 未绑定 | 原来的 `quoted-insert` 被移除（move mode 开启时可用，见第 14 节） |
 | `C-t` | 未绑定 | 原来的 `transpose-chars` 被移除 |
 | `C-v` | 未绑定 | 原来的 `scroll-up-command` 被移除 |
 | `C-z` | 未绑定 | 原来的 `suspend-frame` 被移除（仍可用 `C-x C-z`） |
@@ -35,13 +35,12 @@
 - 上下行移动请用方向键 `↑` / `↓`（或 `M-x next-line` / `M-x previous-line`）。
 - 字符前后移动请用方向键 `←` / `→`（`C-b` / `C-f` 已不可用；`C-f` 是前缀键）。
 
-### 1.1 模态编辑（当前未启用）
+### 1.1 模态编辑：自建 `my-move-mode`
 
-`evil-mode` 已于 2026-12-04 卸除，上面的原生按键全部按「无 modal 层」生效。
-
-后续方案见 `docs/superpowers/specs/2026-12-03-move-mode-design.md`（自建 `my-move-mode`，
-只提供 `h j k l w e $ %` 纯移动，不提供 operator / visual / search）；在该模式落地之前，
-本仓库没有任何 modal 按键层。
+`evil-mode` 已于 2026-12-04 卸除，取代它的是自制的纯移动模式 `my-move-mode`（代码 `plugins/move.org`，
+设计 `docs/superpowers/specs/2026-12-03-move-mode-design.md`）。
+入口 `ESC` + `h j k l w e $ %`，只提供移动，不提供 operator / visual / search。
+完整按键表与影响面见第 14 节。
 
 ---
 
@@ -431,7 +430,8 @@ Org 常用默认键（未修改）：
 - **`C-p` / `C-n` 被 git-gutter 全局占用**，上下行请用方向键。
 - `C-c p` 是 Projectile 前缀，`C-x C-a` 是 dape 前缀；在 Python 缓冲区中，`C-c t` 打开 pytest transient 菜单。
 - 延迟加载的包（helm、swiper、counsel、ace-window、git-gutter 等）在启动后约 1–2 秒才生效；刚启动时按 `M-x` 可能还是原生 `execute-extended-command`，按 `C-s` 可能还是 `isearch-forward`。
-- **没有 modal 按键层**：evil-mode 已于 2026-12-04 卸除，字母键在所有缓冲区都是原生含义。
+- **有 modal 层，但只接管字母写入**：`my-move-mode`（第 14 节）开启时接管 `a–z A–Z $ %` 的自插与 8 个 Meta 格；
+  Treemacs / Magit / dired / Helm / Ivy / ibuffer / help / minibuffer / isearch / Corfu 补全里的字母键照旧。
 
 ---
 
@@ -466,7 +466,88 @@ Org 常用默认键（未修改）：
 | `plugins/yasnippet.org` | `C-c y y` / `C-c y n` |
 | `plugins/markdown.org` | Markdown `C-c C-e` |
 | `postload/corfu.org` | Corfu 弹窗键 |
+| `plugins/move.org` | move mode 入口、motion 与派发规则（第 14 节） |
 | `program-language/cpp.org` | C/C++ 局部键 |
 | `program-language/python.org` | Python `F8`、`C-c t`、pytest 调试、cProfile 性能剖析 |
+
+---
+
+## 14. move mode（自建纯移动模式 `my-move-mode`）
+
+代码：`plugins/move.org`。只提供 vim 风格的**移动**：没有 operator（`d` / `y` / `c`）、
+没有 visual state、没有 search（`/` `?`）。
+
+### 14.1 入口与出口
+
+| 按键 | 作用 |
+|---|---|
+| `ESC h`（即 `M-h`） | 进入 move mode 并向左 |
+| `ESC l`（`M-l`） | 进入并向右 |
+| `ESC j`（`M-j`） | 进入并向下 |
+| `ESC k`（`M-k`） | 进入并向上 |
+| `ESC w`（`M-w`） | 进入并前进一个词 |
+| `ESC e`（`M-e`） | 进入并前进到词尾 |
+| `ESC $`（`M-$`） | 进入并到行尾 |
+| `ESC %`（`M-%`） | 进入并跳到匹配的括号 |
+| `i` | 关闭 move mode（`i` 自身不会被插入） |
+| `C-q` | mode ON 时插入字面字符（逃生口） |
+
+终端里 `ESC h` 与 `M-h` 落在同一个按键槽（实测），所以这 8 个 Meta 格被永久占用（见 14.4）。
+计数照常：`5j` = 下移 5 行，`C-u j` = 4 行，`C-- j` = 反向一次；`M-3 M-h` 也等于向左 3 格。
+
+### 14.2 mode ON 时的按键行为
+
+| 键 | 行为 |
+|---|---|
+| `h j k l w e $ %` | 8 个 motion（语义见 14.3） |
+| 其它 `a–z` / `A–Z` | **不写入**，并提示一次「不写入（按 `i` 打字，`C-q` 插入字面字符）」 |
+| `i` | 关闭模式 |
+| `C-q` | `quoted-insert` |
+| 数字、`C-u`、`C--` | 仍是 prefix argument |
+| `C-s` `C-n` `C-p` `C-w` `C-r` `C-a` `C-e` `C-k` `C-f` `C-c p` `M-x` `M-b` … | 一切照旧（模式的 keymap 只碰 `a–z A–Z $ %` 与 `C-q`） |
+
+modeline 出现 `<M>` 表示 mode ON。本机终端没有 DECSCUSR（改不了光标形状），只能靠这个标签分辨。
+
+### 14.3 motion 语义（实测）
+
+| 键 | 语义 |
+|---|---|
+| `h` / `l` | 左右一格，**不跨行**：停在逻辑行首 / 行尾（软折行的显示行边界不拦，vim 的 `l` 也是如此） |
+| `j` / `k` | 上下一个**显示行**（长行折行时逐行走），并保留列 |
+| `w` | 下一个词（或下一段标点）的起点，空白跳过，可跨行 |
+| `e` | 落到当前词最后一个字符；已在词尾则落到下一个词尾 |
+| `$` | 当前**文本行**的最后一个字符。屏幕行尾是 vim 的 `g$`，本模式不做 |
+| `%` | 跳到匹配的括号；光标不在括号上时先向前找最近的括号；括号不配对则不动 |
+
+词边界随语法表浮动：`c-mode` 里 `-1` 算两个词，`fundamental-mode` 里算一个。
+
+### 14.4 永久让位的 8 个 Meta 组合
+
+| 键 | 原来的命令 | 替代 |
+|---|---|---|
+| `M-h` | `mark-paragraph` | `M-x mark-paragraph` |
+| `M-j` | `default-indent-new-line` | `C-j`（electric-indent-mode 开启时是 `electric-newline-and-maybe-indent`，效果相同）或 `M-x split-line` |
+| `M-k` | `kill-sentence` | `M-x kill-sentence` |
+| `M-l` | `downcase-word` | `M-x downcase-word` |
+| `M-w` | `kill-ring-save` | `M-x kill-ring-save`（`C-w` 仍是 `kill-region`） |
+| `M-e` | `forward-sentence` | `M-x forward-sentence` |
+| `M-$` | `ispell-word` | `M-x ispell-word` |
+| `M-%` | `query-replace` | 正则版 `C-M-%`（`query-replace-regexp`）仍在 |
+
+没被搬走的 Meta 格（实测）：`M-b` `M-f` `M-d` `M-q` `M-v` `M-y` `M-z` `M-x`、`M-g` / `M-s` 前缀。
+且模式内键优先级更高，这些缓冲区里的同名 Meta 键照旧：`treemacs-mode-map` 的 `M-h` / `M-l`、
+`dired-mode-map` 的 `M-$`、`magit-status-mode-map` 的 `M-w`、`ibuffer-mode-map` 的 `M-j`、
+`ivy-minibuffer-map` 的 `M-j`。
+
+### 14.5 让路（豁免）清单
+
+以下上下文里字母键照原样，move mode 不拦截（实测）：minibuffer（swiper / helm / `M-x`）、
+`isearch-mode`、Corfu 补全（`completion-in-region-mode`）、`dired-mode`、`treemacs-mode`、
+`magit`、`ibuffer`、`help` 及其它 special 缓冲区。
+
+豁免只让路单个按键，不会关掉模式：在 dired 里 `i` 归 dired 自己，
+要关 move mode 请到普通缓冲区按 `i`，或 `M-x my-move-mode`。
+
+---
 
 > 本文只覆盖配置层显式设置的键和主要第三方包入口；Helm、Ivy、Magit、Treemacs、Org 等包的完整内部键表非常庞大，按上表方法在对应缓冲区中查询即可。
