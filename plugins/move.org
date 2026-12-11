@@ -141,6 +141,62 @@ visual / search。设计与取舍见
     "move mode 接管的八个键：字符码 → motion 命令。")
 #+end_src
 
+** 开新行层：o / O（vim normal 态）
+
+与 motion 层分开放：motion 层保持「纯移动」，这里的两个命令会改 buffer 内容、并且会关闭 move mode
+（vim 的 `o` 进 insert 态的对应物）。缩进取法是**抄当前行的前导空白**（vim 的 `autoindent`），
+不交给 major mode 重排。设计与实测基线：
+`docs/superpowers/specs/2026-12-11-move-mode-open-line-design.md`。
+
+#+begin_src emacs-lisp
+;; -*- lexical-binding: t; -*-
+  (defun my-move--indent-pos ()
+    "当前行第一个非空白字符的位置（不动 point）。"
+    (save-excursion (back-to-indentation) (point)))
+
+  (defun my-move--indent-string ()
+    "当前行的前导空白，原字符照抄（tab 是 tab、空格是空格，不做换算）。"
+    (buffer-substring-no-properties (line-beginning-position) (my-move--indent-pos)))
+
+  (defun my-move--goto-line-preserved (n)
+    "移到第 N 行并保留列。越界时 `forward-line` 自己停在 buffer 边界，不报错。"
+    (let ((col (current-column)))
+      (forward-line (- n (line-number-at-pos)))
+      (move-to-column col)))
+
+  (defun my-move--target-line ()
+    "目标行号：正整数计数当行号（`5o` 的 5）；nil / 0 / 负数（`C--`）当当前行。"
+    (let ((c (my-move--count)))
+      (if (and current-prefix-arg (> c 0)) c (line-number-at-pos))))
+
+  (defun my-move--goto-target-and-indent ()
+    "移到目标行并返回该行的前导空白。
+顺序必须是「先移行、再取缩进」，反了就抄错行。两个命令共用，坑只踩一次。"
+    (let ((line (my-move--target-line)))
+      (unless (= line (line-number-at-pos)) (my-move--goto-line-preserved line))
+      (my-move--indent-string)))
+
+  (defun my-move-open-below ()
+    "vim normal 的 `o`：在当前逻辑行下方开一行，抄该行前导空白，光标停在空白之后，
+然后关闭 move mode（= vim 进 insert 态），可以直接打字。计数当行号用。"
+    (interactive)
+    (let ((indent (my-move--goto-target-and-indent)))
+      (goto-char (line-end-position))
+      (insert "\n" indent))
+    (my-move-mode 0))
+
+  (defun my-move-open-above ()
+    "vim normal 的 `O`：在当前逻辑行上方开一行，抄该行前导空白，光标停在空白之后，
+然后关闭 move mode。原行整体下移、内容不动。计数当行号用。"
+    (interactive)
+    (let ((indent (my-move--goto-target-and-indent)))
+      (goto-char (line-beginning-position))
+      (let ((target (+ (line-beginning-position) (length indent))))
+        (insert (concat indent "\n"))
+        (goto-char target)))
+    (my-move-mode 0))
+#+end_src
+
 ** 派发层：my-move-mode、豁免表、封锁与让路
 
 #+begin_src emacs-lisp
