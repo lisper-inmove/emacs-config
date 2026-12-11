@@ -3,9 +3,10 @@
 
 * my-move-mode
 
-自建的最小 modal 层：只提供 `h j k l w e $ %` 八个纯移动键，不提供 operator /
+自建的最小 modal 层：只提供 `h j k l w e $ %` 八个纯移动键（加上 `o` / `O` 开新行），不提供 operator /
 visual / search。设计与取舍见
-`docs/superpowers/specs/2026-12-03-move-mode-design.md`。
+`docs/superpowers/specs/2026-12-03-move-mode-design.md`，`o` / `O` 见
+`docs/superpowers/specs/2026-12-11-move-mode-open-line-design.md`。
 
 ** motion 层：8 个可独立调用的移动命令**
 
@@ -226,6 +227,13 @@ isearch 与 corfu 补全用的是 `minor-mode-map-alist`，优先级低于我们
   (defun my-move--motion-for (key)
     (cdr (assq key my-move-motion-alist)))
 
+  (defconst my-move-open-alist
+    '((?o . my-move-open-below) (?O . my-move-open-above))
+    "开新行的两个键：字符码 → 命令。与 `my-move-motion-alist` 分开，motion 层保持纯移动。")
+
+  (defun my-move--open-for (key)
+    (cdr (assq key my-move-open-alist)))
+
   (defun my-move--decision (key)
     "统一派发规则（spec 的派发表），纯判定无副作用。
 返回 'motion / 'block / 'exit / 'through / 'prefix。"
@@ -238,10 +246,11 @@ isearch 与 corfu 补全用的是 `minor-mode-map-alist`，优先级低于我们
        ;; 字母本来就是真实命令（magit / treemacs 的本地绑定）：让路
        ;; 注意 self-insert-command 也是 commandp，必须排除，否则 motion 永远接不上
        ((and (commandp orig) (not (eq orig 'self-insert-command))) 'through)
-       ;; 字母只是自插（或没绑定）：八个 motion 接管，i 关闭，其余封锁
+       ;; 字母只是自插（或没绑定）：八个 motion 接管，o/O 开新行，i 关闭，其余封锁
        ((or (null orig) (eq orig 'self-insert-command))
         (cond
          ((my-move--motion-for key) 'motion)
+         ((my-move--open-for key) 'open)
          ((eq key ?i) 'exit)
          (t 'block)))
        (t 'block))))
@@ -269,6 +278,8 @@ isearch 与 corfu 补全用的是 `minor-mode-map-alist`，优先级低于我们
     (let ((decision (my-move--decision key)))
       (cond
        ((eq decision 'motion) (funcall (my-move--motion-for key) (my-move--count)))
+       ;; 开新行走 call-interactively：这里的计数是行号，由命令自己读 current-prefix-arg
+       ((eq decision 'open) (call-interactively (my-move--open-for key)))
        ((eq decision 'exit) (my-move-exit))
        ((eq decision 'through) (my-move--through key))
        ((eq decision 'prefix) (set-transient-map (my-move--original-binding key) t))
@@ -284,7 +295,7 @@ isearch 与 corfu 补全用的是 `minor-mode-map-alist`，优先级低于我们
   (define-key my-move-mode-map (kbd "C-q") #'quoted-insert)
 
   (define-minor-mode my-move-mode
-    "纯移动 modal 层：只给 h j k l w e $ % 八个移动键，不提供 operator/visual/search。
+    "纯移动 modal 层：只给 h j k l w e $ % 八个移动键（+ o / O 开新行后退出），不提供 operator/visual/search。
 入口是 ESC 加这八个键（见 `my-move-esc-entries`），关闭用 i。"
     :global t
     :lighter " <M>"
