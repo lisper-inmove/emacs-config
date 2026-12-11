@@ -236,7 +236,7 @@ isearch 与 corfu 补全用的是 `minor-mode-map-alist`，优先级低于我们
 
   (defun my-move--decision (key)
     "统一派发规则（spec 的派发表），纯判定无副作用。
-返回 'motion / 'block / 'exit / 'through / 'prefix。"
+返回 'motion / 'open / 'block / 'exit / 'through / 'prefix。"
     (let ((orig (my-move--original-binding key)))
       (cond
        ;; 原绑定是前缀 keymap：后续键照旧
