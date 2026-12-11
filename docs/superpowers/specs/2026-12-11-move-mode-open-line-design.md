@@ -1,7 +1,7 @@
 # move mode 的 `o` / `O`（开新行并打字）设计
 
 日期：2026-12-11
-状态：待用户确认
+状态：已与用户确认（2026-12-11），已实施（计划 `docs/superpowers/plans/2026-12-11-move-mode-open-line.md`）
 延伸：`docs/superpowers/specs/2026-12-03-move-mode-design.md`（本设计不改动它已确认的任何取舍）
 
 ## 意图与为什么
@@ -76,16 +76,21 @@ treemacs / magit / dired / helm / ibuffer / special-mode / help-mode 里 `o` `O`
 接管它们不抢任何真实命令；dired 的 `o`（`dired-find-file-other-window`）与 `O`（`dired-do-chown`）
 本来就在豁免表 + 「真实命令让路」双保险之内。
 
-## 留给 builder 的部分
+## 留给 builder 的部分（实施后回填的实测结论，2026-12-11）
 
-- 用哪个 Emacs 原语实现「插换行 + 抄空白」而不被 `electric-indent-mode` 二次重排（本机
-  `electric-indent-mode` 为 t）。候选：`electric-indent-chars` 置 nil 的 `let` 包裹、`newline` 之后
-  `indent-line-to`、或直接 `insert` 字符串。**要求**：实测评量三种写法在 c-mode / org-mode /
-  text-mode 上的结果，选「上一行缩进不被改坏、新行缩进等于抄来的那份」的那个，并把结论写回本文档。
-- 前导空白用 `^[ \t]*` 匹配还是 `current-indentation` + `tab-to-tab-stop`：**要求**照抄原字符
-  （tab 是 tab、空格是空格），不做 tab↔空格换算。
-- 验证脚本（batch 断言 + 真实 pty 喂键）按 `docs/superpowers/plans/2026-12-04-move-mode.md` 已有的
-  做法写，`/tmp/ptydrive.py` 仍在。
+- **插换行的原语**：单次 `insert` —— `o` 用 `(insert "\n" indent)`，`O` 用 `(insert (concat indent "\n"))`。
+  本机 `electric-indent-mode` 为 t，实测三种写法（`insert`；`(newline)` + insert；把 `electric-indent-chars`
+  置 nil 再 `newline` + insert）在 c-mode 与 text-mode 上**逐字节相同** → 不需要 electric-indent 兜子。
+- **前导空白的取法**：`(buffer-substring-no-properties (line-beginning-position) (save-excursion
+  (back-to-indentation) (point)))`，照抄原字符，不做 tab↔空格换算。实测 c-mode 里
+  `\tindented\tline` 开出的新行就是一个 TAB，上一行不动。
+- **踩过的坑（已钉成断言）**：`O` 必须先 `(goto-char (line-beginning-position))` 再插入，否则会把当前行
+  切开（错过一次实测得到 `int m<NL>ain(void) {`）→ 断言 `o-O-at-mid-line-no-slice`。
+- **目标行与取缩进的顺序**：先移到目标行、再取前导空白，反了就抄错行；实现上抽成一个共用 helper，
+  两个命令共用（坑只踩一次）。
+- **验证脚本**：batch 探针 `/tmp/open-check.el`（62 条断言）+ 真终端 `/tmp/ptydrive.py` 7 轮 10 条
+  （`/tmp/move-open-pty-common.el`）。全部期望值见 `docs/superpowers/plans/2026-12-11-move-mode-open-line.md`
+  的「实测基线」表。
 
 ## 验证策略
 

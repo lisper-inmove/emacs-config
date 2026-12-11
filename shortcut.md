@@ -39,7 +39,8 @@
 
 `evil-mode` 已于 2026-12-04 卸除，取代它的是自制的纯移动模式 `my-move-mode`（代码 `plugins/move.org`，
 设计 `docs/superpowers/specs/2026-12-03-move-mode-design.md`）。
-入口 `ESC` + `h j k l w e $ %`，只提供移动，不提供 operator / visual / search。
+入口 `ESC` + `h j k l w e $ %`，只提供移动，不提供 operator / visual / search；
+另有两个写键 `o` / `O`：在光标处开一行并回到打字态（设计 `docs/superpowers/specs/2026-12-11-move-mode-open-line-design.md`）。
 完整按键表与影响面见第 14 节。
 
 ---
@@ -475,7 +476,7 @@ Org 常用默认键（未修改）：
 ## 14. move mode（自建纯移动模式 `my-move-mode`）
 
 代码：`plugins/move.org`。只提供 vim 风格的**移动**：没有 operator（`d` / `y` / `c`）、
-没有 visual state、没有 search（`/` `?`）。
+没有 visual state、没有 search（`/` `?`）。唯一的写操作是 `o` / `O` 开新行（见 14.3）。
 
 ### 14.1 入口与出口
 
@@ -490,6 +491,7 @@ Org 常用默认键（未修改）：
 | `ESC $`（`M-$`） | 进入并到行尾 |
 | `ESC %`（`M-%`） | 进入并跳到匹配的括号 |
 | `i` | 关闭 move mode（`i` 自身不会被插入） |
+| `o` / `O` | 开新行并关闭 move mode（按完就能直接打字，见 14.3） |
 | `C-q` | mode ON 时插入字面字符（逃生口） |
 
 终端里 `ESC h` 与 `M-h` 落在同一个按键槽（实测），所以这 8 个 Meta 格被永久占用（见 14.4）。
@@ -500,7 +502,8 @@ Org 常用默认键（未修改）：
 | 键 | 行为 |
 |---|---|
 | `h j k l w e $ %` | 8 个 motion（语义见 14.3） |
-| 其它 `a–z` / `A–Z` | **不写入**，并提示一次「不写入（按 `i` 打字，`C-q` 插入字面字符）」 |
+| `o` / `O` | 在当前逻辑行下方 / 上方开一行，并关闭模式（语义见 14.3） |
+| 除 `o` / `O` 外的其它 `a–z` / `A–Z` | **不写入**，并提示一次「不写入（按 `i` 打字，`C-q` 插入字面字符）」 |
 | `i` | 关闭模式 |
 | `C-q` | `quoted-insert` |
 | 数字、`C-u`、`C--` | 仍是 prefix argument |
@@ -518,6 +521,13 @@ modeline 出现 `<M>` 表示 mode ON。本机终端没有 DECSCUSR（改不了�
 | `e` | 落到当前词最后一个字符；已在词尾则落到下一个词尾 |
 | `$` | 当前**文本行**的最后一个字符。屏幕行尾是 vim 的 `g$`，本模式不做 |
 | `%` | 跳到匹配的括号；光标不在括号上时先向前找最近的括号；括号不配对则不动 |
+| `o` | 当前**逻辑行**下方开一行，**抄该行前导空白**（tab 是 tab、空格是空格，不交给 major mode 重排），光标停在空白之后，然后关闭模式（modeline 的 `<M>` 消失） |
+| `O` | 当前**逻辑行**上方开一行，其余同 `o`；原行整体下移、内容不动 |
+
+`o` / `O` 的计数当**行号**用（与 vim normal `o` 一致）：`5o` = 先把光标放到第 5 行、再在其下方开一行；
+`C-u o` = 第 4 行；无计数、`0o`、`C-- o` = 当前行；行号超出文件长度就停在最后一行（不报错）。
+实测定过：空行、全空白行、无末尾换行的最后一行、空 buffer 都照 vim 语义；只读 buffer 里报
+`buffer-read-only`、内容不动、模式也不退。
 
 词边界随语法表浮动：`c-mode` 里 `-1` 算两个词，`fundamental-mode` 里算一个。
 
@@ -547,6 +557,8 @@ modeline 出现 `<M>` 表示 mode ON。本机终端没有 DECSCUSR（改不了�
 
 豁免只让路单个按键，不会关掉模式：在 dired 里 `i` 归 dired 自己，
 要关 move mode 请到普通缓冲区按 `i`，或 `M-x my-move-mode`。
+同理 dired 的 `o`（`dired-find-file-other-window`）与 `O`（`dired-do-chown`）照旧归 dired；
+`isearch` / Corfu 补全 / minibuffer 里按 `o` 就是往搜索串或补全串里输一个字母 `o`（实测）。
 
 ---
 
