@@ -318,8 +318,10 @@ isearch 与 corfu 补全用的是 `minor-mode-map-alist`，优先级低于我们
     "第一个 `g` 记下的待完成跳转：(原始键 命令 计数)。`my-move--pending-goto` 消费它。")
 
   (defun my-move--pending (key)
-    "记下这一跳并挂一次性的表。计数必须在这里捕获 —— 第二个键上没有 prefix arg。"
-    (setq my-move--pending (list key (my-move--pending-for key) (my-move--count)))
+    "记下这一跳并挂一次性的表。计数必须在这里捕获 —— 第二个键上没有 prefix arg。
+存的是 **raw** `current-prefix-arg`（无计数是 nil），不是 `my-move--count`：后者把「无计数」变成 1，
+经由 pending 走到 `my-move--prefix-line` 时会把「跳到默认目标」错成「跳到第 1 行」。"
+    (setq my-move--pending (list key (my-move--pending-for key) current-prefix-arg))
     (set-transient-map (my-move--pending-map) t))
 
   (defun my-move--pending-map ()
