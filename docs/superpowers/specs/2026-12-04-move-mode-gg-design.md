@@ -21,15 +21,20 @@ magit / dired / treemacs / ibuffer 的 `g`（刷新）与 `G`（改组）不受�
 |---|---|
 | `g` `g` | 文件第一行，保列 |
 | `G` | 最后一个**文本行**，保列（不落到 trailing newline 之后的假空行） |
-| `N` `G` | 第 N 行，保列（vim 的 `5G`） |
-| `N` `g` `g` | 第 N 行，保列（vim 的 `5gg`） |
+| `M-N` `G`（或 `C-u G`） | 第 N 行，保列（vim 的 `5G`；**Emacs 里计数是 Meta 数字 / `C-u`**） |
+| `M-N` `g` `g` | 第 N 行，保列（vim 的 `5gg`） |
 | `g` + 其它键 | 第一个 `g` **被吞**（不自插）；第二个键照正常查找链走，也就是**照 move mode 的规矩**：`g` `w` 仍是前进一个词、`g` `j` 仍是下一行，`g` `x` 被封锁并提示 |
 
 「保列」沿用 `o`/`O` 那一层已经写好的 `my-move--goto-line-preserved`（`forward-line`
 换行 + `move-to-column` 保列），不另写一套。
 
-**计数当行号**：与本 mode 的 `o`/`O` 一致（`5o` 是在第 5 行下面开一行）。无计数时
+**计数当行号**：与本 mode 的 `o`/`O` 一致。无计数时
 `gg` = 第 1 行、`G` = 末行；计数为 0 或负数（`C--`）时按无计数处理，照 `my-move--target-line` 的规矩。
+
+**计数的写法（2026-12-14 真终端实测修正）**：计数只能是 `M-N` / `C-u`。普通数字在文本 buffer 里
+归该 mode 的 local map，实测是 `self-insert-command`（喂 `3` 得到一个插进去的 `3`，列号被顶一位），
+终端字节 `0x80|'3'` 则被解码成 `³` 同样自插 —— 两者都不是计数。实测可用：`ESC 3`（= `M-3` →
+`digit-argument`）与 `C-u`。副作用：计数与 `G` 之间隔着 move mode 的键链仍正常工作（实测 `M-3 G` 落第 3 行）。
 
 **刻意不做**：`3w` 这类数字计数、visual row（`gk` / `gj`）、`g0` / `g$`、`ge` / `gE`、operator。
 

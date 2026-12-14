@@ -495,7 +495,9 @@ Org 常用默认键（未修改）：
 | `C-q` | mode ON 时插入字面字符（逃生口） |
 
 终端里 `ESC h` 与 `M-h` 落在同一个按键槽（实测），所以这 8 个 Meta 格被永久占用（见 14.4）。
-计数照常：`5j` = 下移 5 行，`C-u j` = 4 行，`C-- j` = 反向一次；`M-3 M-h` 也等于向左 3 格。
+计数照常，但**计数是 `M-N` 或 `C-u`，不是普通数字**：`M-5 j` = 下移 5 行、`M-3 M-h` = 向左 3 格、
+`C-u j` = 4 行、`C-- j` = 反向一次。真终端实测：mode ON 的文本 buffer 里普通 `5` 仍是**自插一个 `5`**
+（数字键归该 mode 的 local map 管，跟平时打字一样），写 `5j` 得到的是「插入 5、再下移一行」。
 
 ### 14.2 mode ON 时的按键行为
 
@@ -503,7 +505,9 @@ Org 常用默认键（未修改）：
 |---|---|
 | `h j k l w e $ %` | 8 个 motion（语义见 14.3） |
 | `o` / `O` | 在当前逻辑行下方 / 上方开一行，并关闭模式（语义见 14.3） |
-| 除 `o` / `O` 外的其它 `a–z` / `A–Z` | **不写入**，并提示一次「不写入（按 `i` 打字，`C-q` 插入字面字符）」 |
+| `g` `g` / `G` | 文件级跳转：到首行 / 末文本行，**不**关闭模式（语义见 14.3） |
+| 单按 `g` | 不写入、也不自插：记下「等第二个键」。第二个键照 move mode 的规矩 —— `g` `w` 仍是前进一个词、`g` `x` 被封锁。要真插一个 `g`：`C-q` `g` 或先按 `i` 退出 |
+| 除 `o` / `O` / `g` / `G` 外的其它 `a–z` / `A–Z` | **不写入**，并提示一次「不写入（按 `i` 打字，`C-q` 插入字面字符）」 |
 | `i` | 关闭模式 |
 | `C-q` | `quoted-insert` |
 | 数字、`C-u`、`C--` | 仍是 prefix argument |
@@ -523,9 +527,16 @@ modeline 出现 `<M>` 表示 mode ON。本机终端没有 DECSCUSR（改不了�
 | `%` | 跳到匹配的括号；光标不在括号上时先向前找最近的括号；括号不配对则不动 |
 | `o` | 当前**逻辑行**下方开一行，**抄该行前导空白**（tab 是 tab、空格是空格，不交给 major mode 重排），光标停在空白之后，然后关闭模式（modeline 的 `<M>` 消失） |
 | `O` | 当前**逻辑行**上方开一行，其余同 `o`；原行整体下移、内容不动 |
+| `g` `g` | 到文件**第一行**，保留列（vim 的 `gg`）。不关闭模式 |
+| `G` | 到最后一个**文本行**，保留列。不是 `point-max`：实测 10 行文件里 `point-max` 是 trailing newline 之后的第 11 行（假空行），`G` 停在第 10 行 |
 
-`o` / `O` 的计数当**行号**用（与 vim normal `o` 一致）：`5o` = 先把光标放到第 5 行、再在其下方开一行；
-`C-u o` = 第 4 行；无计数、`0o`、`C-- o` = 当前行；行号超出文件长度就停在最后一行（不报错）。
+`o` / `O` 的计数当**行号**用（与 vim normal `o` 一致）：`M-5 o` = 先把光标放到第 5 行、再在其下方开一行；
+`C-u o` = 第 4 行；无计数、`M-0 o`、`C-- o` = 当前行；行号超出文件长度就停在最后一行（不报错）。
+
+`g` `g` / `G` 的计数同样当**行号**用：`M-3 g` `g` 与 `M-3 G` 都到第 3 行（实测真终端落点 (3 4)）；
+无计数时 `gg` = 第 1 行、`G` = 末文本行；`C--` 与 `M-0` 按无计数处理。
+注意计数必须写 `M-N` / `C-u`：普通数字会被插进 buffer（见 14.1）。第二个 `g` 上没有计数，
+计数在第一个 `g` 处捕获后转交给它（实测 `M-2 g` `g` 落 (2 4)）。
 实测定过：空行、全空白行、无末尾换行的最后一行、空 buffer 都照 vim 语义；只读 buffer 里报
 `buffer-read-only`、内容不动、模式也不退。
 
@@ -559,6 +570,15 @@ modeline 出现 `<M>` 表示 mode ON。本机终端没有 DECSCUSR（改不了�
 要关 move mode 请到普通缓冲区按 `i`，或 `M-x my-move-mode`。
 同理 dired 的 `o`（`dired-find-file-other-window`）与 `O`（`dired-do-chown`）照旧归 dired；
 `isearch` / Corfu 补全 / minibuffer 里按 `o` 就是往搜索串或补全串里输一个字母 `o`（实测）。
+
+**`g` / `G` 也在让路名单里**（实测）：dired 的 `g` = `revert-buffer`、`G` = `dired-do-chgrp`；
+magit 的 `g` = `magit-refresh`、`G` = `magit-refresh-all`；treemacs 的 `g` = `treemacs-refresh`。
+证据不是 `last-command`（`call-interactively` 之后 `this-command` 仍是外层派发 lambda）而是模式自己的钩子：
+dired 的 `dired-before-readin-hook` 与 magit 的 `magit-pre-refresh-hook` 真的跑了，且在这些 buffer 里
+`my-move--decision` 对 `g` / `G` 返 `'through`。另外 `M-g` 前缀完整保留（`M-g g` 仍是 `goto-line`）。
+
+让路靠两条规则（顺序在先）：豁免上下文 → `'through`；该键在当前 buffer 已是真实命令（不是自插）
+→ `'through`。所以普通文本 buffer 里没人绑的 `g` / `G` 才会归 move mode。
 
 ---
 
