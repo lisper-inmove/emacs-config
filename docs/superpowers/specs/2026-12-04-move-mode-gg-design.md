@@ -1,48 +1,111 @@
-# move mode 补 `gg` / `G`（文件级跳转）设计
+# move mode 补文件级跳转：`gg` / `G`
 
-日期：2026-12-04　父设计：`2026-12-03-move-mode-design.md`（本文件只补一小块，不改父设计的任何裁定）
+日期：2026-12-04（2026-12-14 修订：改为沿用 `o`/`O` 已有的表与计数约定，见 §3、§5）
+分支：`v7`
+前置：`2026-09-16-vim-motions-idea.md`、`2026-12-03-move-mode-design.md`
 
-## 意图与 why
+## 1 问题
 
-move mode 现在只有行内/词内移动（`h j k l w e $ %`），跳到头/尾还得退出模式。
-补上 vim 的两个文件级跳转：`gg`（文件头）、`G`（文件尾）。
-（why 是我的推断：读代码时快速到文件首/尾。你认可了默认判断，没有另说用途。）
+move mode 现在只认 8 个键：`h j k l w e $ %`，外加后加的 `o` / `O`（开新行）。
+用户要文件级跳转 —— vim 的 `gg`（文件开头）与 `G`（文件结尾）。
 
-## 目标
+## 2 边界（已与用户确认，2026-12-04）
 
-- mode ON 时 `g g` 到第 N 行（默认第 1 行）；`G` 到第 N 行（默认最后一个**文本行**）。
-- 两者保留当前列（列超出该行长度时贴到行尾）。
-- 计数照常：`3G`、`3g g` 都是到第 3 行。
-- 豁免缓冲区（magit / dired / treemacs / ibuffer / helm / special / help、minibuffer、isearch、corfu）里 `g` / `G` 照原样：
-  magit `g`=refresh、`G`=refresh-all；dired `g`=revert-buffer、`G`=dired-do-chgrp；treemacs `g`=refresh；ibuffer `g`=update。
-- 缓冲区里 `g`/`G` 本来被绑成真实命令（不是自插）时，让路给那个命令，不抢。
+**只在 move mode 内生效。** mode OFF 时 `g` / `G` 一切照旧：`g` 自插、`G` 自插，
+magit / dired / treemacs / ibuffer 的 `g`（刷新）与 `G`（改组）不受影响。
+不占用 C-、M-、`<f8>`、`C-c` 任何格。
 
-## 非目标
+## 3 语义（vim 对齐）
 
-- `0`、`^`、`g0`、`g$`、`f`/`t`、search、operator、visual state —— 仍按父设计不做。
-- 不新增全局按键、不新增 Meta 格占用：`M-g` 前缀（`goto-line`/`imenu`/`next-error`…）必须保住，`M-g g` 仍是 `goto-line`。
-- mode OFF 时 `g`/`G` 仍是普通自插字符。
+| 键 | 行为 |
+|---|---|
+| `g` `g` | 文件第一行，保列 |
+| `G` | 最后一个**文本行**，保列（不落到 trailing newline 之后的假空行） |
+| `N` `G` | 第 N 行，保列（vim 的 `5G`） |
+| `N` `g` `g` | 第 N 行，保列（vim 的 `5gg`） |
+| `g` + 其它键 | 第一个 `g` **被吞**（不自插）；第二个键照正常查找链走，也就是**照 move mode 的规矩**：`g` `w` 仍是前进一个词、`g` `j` 仍是下一行，`g` `x` 被封锁并提示 |
 
-## 约束
+「保列」沿用 `o`/`O` 那一层已经写好的 `my-move--goto-line-preserved`（`forward-line`
+换行 + `move-to-column` 保列），不另写一套。
 
-- 无新第三方包；实现只在 `plugins/move.org` 里加代码。
-- `my-move-mode-map` 里 `g` **不能**绑成前缀 keymap：那样字母会在 keymap 查找阶段被吃掉，豁免与让路规则全部失效。
-- 现有派发优先级不变：原生前缀 keymap > 豁免 > 原生真实命令 > 我们的 motion / 封锁。
+**计数当行号**：与本 mode 的 `o`/`O` 一致（`5o` 是在第 5 行下面开一行）。无计数时
+`gg` = 第 1 行、`G` = 末行；计数为 0 或负数（`C--`）时按无计数处理，照 `my-move--target-line` 的规矩。
 
-## 方案（三条，选 B）
+**刻意不做**：`3w` 这类数字计数、visual row（`gk` / `gj`）、`g0` / `g$`、`ge` / `gE`、operator。
 
-- **A. `g` 在 `my-move-mode-map` 里绑成前缀 keymap。** 最省事，但直接撞上面那条约束：magit/dired/treemacs/ibuffer 的 `g`、`G` 全部被截走。否。
-- **B. 一次性前缀（transient map）。** `g` 仍然绑在派发 lambda 上；`my-move--decision` 判定为新的 `'pending`；`my-move--pending` 用 `set-transient-map` 挂一张只含 `g → my-move-goto-top` 的临时表。豁免与「原生命令让路」在判定阶段就走掉了，`g` 单按在 magit 里仍是 refresh。which-key 能提示出 `gg`。选它。
-- **C. 另开全局组合（`C-c g` 之类）让 mode OFF 也能跳。** 是另一件事：违背「只占 8 个 Meta 格」的约束，且 `C-c` 前缀属于别的包的地盘。不做（你要的话另开一轮）。
+## 4 关键难点：`g` 是别人的键
 
-## 已定的 how（我的裁定）
+实测本机绑定：
 
-- 新命令：`my-move-goto-top (n)`、`my-move-goto-bottom (n)`，都 `(interactive "p")`。
-- 「最后一个文本行」：缓冲区以换行结尾时 `G` 不落到那个幻影空行，落回最后一个有内容的行。
-- 计数捕获：`current-prefix-arg` 会被第一条命令（`g` 的派发 lambda）消耗掉，所以在 `'pending` 时把 `(my-move--count)` 存进 `my-move--pending-count`，第二个 `g` 用它。
-- `G` 进 `my-move-motion-alist`（变成 9 项）；`g` 进新表 `my-move-prefix-commands`。
-- `'pending` 是决策函数新增的第 6 种返回值；父设计的派发表要加一行。
+| 模式 | `g` | `G` |
+|---|---|---|
+| dired | `revert-buffer` | `dired-do-chgrp` |
+| magit | `magit-refresh` | `magit-refresh-all` |
+| treemacs | `treemacs-refresh` | `treemacs-stash-buffer`（有 `g` 前缀 keymap） |
+| ibuffer | `ibuffer-update-filter` | nil |
 
-## 留给实现者的
+所以**不能把 `g` 绑成 `my-move-mode-map` 里的普通前缀 keymap** —— 那样这些模式里的 `g`
+会被吃掉，「让路」做不成。也不能给 `my-move-mode-map` 直接绑 `G`：绑了就无条件接管，
+dired / magit 的 `G` 全废。
 
-函数体内的具体写法、探针断言的具体坐标（在计划里钉）。
+本 mode 早就有解这题的架构：`my-move-mode-map` 把 a–z / A–Z **全部**接到
+`my-move--dispatch` 的 lambda（`o`/`O` 就是这么接进来的），由 `my-move--decision` 逐键判定
+让路还是接管。`g` 与 `G` 已经在 lambda 覆盖的键里 —— **keymap 一个字节都不用改** ✓
+只需要在 decision 表里加两条判定。
+
+## 5 方案（沿用 `o`/`O` 的写法）
+
+派发层新增两张表 + 两个 decision 值，与 `my-move-open-alist` / `'open` 平级：
+
+```
+my-move-goto-alist    '((?G . my-move-goto-bottom))        ; 单按即走 → decision 'goto
+my-move-pending-alist '((?g . my-move-goto-top))           ; 要连按两次 → decision 'pending
+```
+
+- `'goto`：`call-interactively` 调用命令（和 `'open` 一样，让命令自己读 `current-prefix-arg`
+  当行号，而不是 `'motion` 那样把计数当参数传）。
+- `'pending`：记住计数，用 `set-transient-map` 挂一张**只含第二个 `g`** 的一次性表
+  （`my-move--pending-map`），命中就跳转，没命中表自己消失、那一键照原来的路走。
+- 一次性的表**只含 `g`**，不含别的 —— 实测（spike `/tmp/mm-spike-gg.el`）：挂表后按不命中的
+  键，那个键仍然走正常的 local / global 查找链，不受 transient map 干扰。
+  （若把 `w`、`e` 也塞进这张表想「复用」，会把 dired / magit 的 `gw`、`ge` 前缀整个劫走 ——
+  treemacs 的 `g` 本身就是前缀 keymap，decision 早就判成 `'prefix`，不进这条分支。）
+
+新增函数：`my-move--last-text-line`（末文本行行号）、`my-move-goto-top`、
+`my-move-goto-bottom`、`my-move--pending-goto`；复用 `my-move--goto-line-preserved`、
+`my-move--count`。
+
+**已知的小不一致**：mode ON 的文本 buffer 里单按 `g` 不会自插 `g`（被 pending 吞掉），想插一个真的 `g` 用 `C-q` `g` 或先按 `i` 退出。与 vim 一致（vim 里单 `g` 也不自插）。
+豁免缓冲区（dired 的 `g`、magit 的 `g`/`G`）与有真实命令绑定的 buffer 走的是更早的 `'through`，`g` 照原样执行，不进 pending。
+
+## 6 安全性依据
+
+`my-move--decision` 的判定顺序保证让路优先，新加的 `'goto` / `'pending` 只在
+「原绑定是 nil 或 `self-insert-command`」这一支里判定（与 `'motion` / `'open` 同层），
+所以：
+
+- 豁免缓冲区（magit / dired / helm / minibuffer / isearch / corfu / special / help …）→ 更早的 `'through` ✓
+- 原绑定是真实命令（treemacs `G`、org `g`）→ 更早的 `'through` ✓
+- 原绑定是前缀 keymap（treemacs 的 `g`）→ 更早的 `'prefix` ✓
+- mode OFF → 我们的 lambda 根本不在查找链里 ✓
+
+## 7 测试策略
+
+**批处理**（`/tmp/move-check.el` 追加，现 118 PASS）：decision 层判定（`g` → pending、
+`G` → goto、dired `g`/`G` → through、magit `G` → through、treemacs `g` → prefix、
+mode OFF 不接管、pending 表只含 `g`）＋ 行为层（`gg` 到第 1 行保列、`G` 到末文本行且不是
+假空行、`3G` / `3gg` 到第 3 行、空 buffer 不报错、pending 表不命中时 point 不动）＋
+「`my-move-motion-alist` 仍是那 8 个键」不变。
+
+**真终端**（`/tmp/ptydrive.py` + 新 common，沿用已建好的机制：等 READY 文件、按 `|` 分段喂键）：
+`ESC` 进 mode 后 `g g` 到顶、`G` 到底、`3 G` 到第 3 行、`g x` 让路（`x` 删字符、不进 goto）、
+**dired 里 `g` 真的 `revert-buffer`**、**magit 里 `G` 真的 `magit-refresh-all`**。
+最后旧的全量回归照跑（批处理 + move-mode pty 轮 1–10 + open-line pty 轮 1–8）。
+
+## 8 风险与成本
+
+- 新增一次按键的**一次性**拦截（第二个键位）：mode ON 且不在豁免表、且该 buffer 的 `g` 不是真实命令时，
+  按 `g` 再按别的键，那一键延迟 0.1 秒走原来的路（实测无副作用）。
+- 用户 muscle memory：mode ON 的文本 buffer 里单按 `g` 不再自插 `g`（vim 里单 `g` 也不是自插）。
+  要写进 `shortcut.md` 第 14 节。逃生口照旧 `C-q`（下一键让路）与 `i`（退出）。
+- 不新增第三方包，不碰 `emulation-mode-map-alists` 的优先级，不改 keymap 绑定集。

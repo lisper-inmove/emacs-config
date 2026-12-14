@@ -1,266 +1,505 @@
-# move mode `gg` / `G`（文件级跳转）实施计划
+# move mode `gg` / `G`（文件级跳转）实现计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (if a subagent tool is available) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在 `my-move-mode` 里加 vim 的 `gg`（到文件头）与 `G`（到最后一个文本行），不新增全局按键、不动豁免缓冲区。
+**Goal：** 给自制 move mode 补 vim 的 `gg`（文件开头）与 `G`（文件结尾），计数当行号用。
 
-**Architecture:** 沿用现有派发层：字母仍然全部绑在 `my-move-mode-map` 的派发 lambda 上，`my-move--decision` 增加第 6 种判定 `'pending`，`my-move--pending` 用 `set-transient-map` 挂一张只含同名键的一次性前缀表。豁免与「原生命令让路」在判定阶段就分流，`g` 绝不在 keymap 层面变成前缀 keymap。
+**Architecture：** `G` 走新 decision 值 `'goto`（单按即走）；`g` 走新 decision 值 `'pending` ——
+用 `set-transient-map` 挂一张**只含第二个 `g`** 的一次性表（`overriding-terminal-local-map`，与已有的
+`'prefix` 分支同一手法）。两条新判定都接在 `my-move--decision`「原绑定是 nil 或 `self-insert-command`」
+那一支里，与已有的 `'motion` / `'open` 同层，所以豁免缓冲区、真实命令绑定、前缀 keymap 三种让路照旧优先。
+`my-move-mode-map` **不改**（a–z / A–Z / `$` / `%` 早已全部接进派发 lambda，`g` 与 `G` 本来就在里面）。
+跳转保列复用 `o`/`O` 那层已写好的 `my-move--goto-line-preserved`。
 
-**Tech Stack:** Emacs Lisp（Emacs 31.1），配置仓库 `~/.emacs.d`（org  literate：`plugins/move.org` → `load-org` 生成 `plugins/move.el`）；测试是批处理探针 `/tmp/move-check.el`（累积）+ 真终端 pty 驱动 `/tmp/ptydrive.py`、`/tmp/move-pty-common.el`。
+**Tech Stack：** 纯 Emacs Lisp，无新包。Org-babel 单文件 `plugins/move.org`（`init.el` 的 `load-org` tangle 出 `plugins/move.el`，生成物不入库）。
+测试：批处理探针 `/tmp/move-check.el` + 真终端探针 `/tmp/ptydrive.py`。
 
-**Spec:** `docs/superpowers/specs/2026-12-04-move-mode-gg-design.md`（父设计 `docs/superpowers/specs/2026-12-03-move-mode-design.md`）
+**关键约束（spec §2、§6）：**
+- mode OFF 时 `g` / `G` 完全照旧（自插；magit `g` 刷新、dired `G` 改组不受影响）。
+- mode ON 时 `g` / `G` 若在当前 buffer 有真实命令、在豁免缓冲区、或是前缀 keymap —— 让路，不劫持。
+- 不新增 C- / M- / `<f8>` / `C-c` 绑定；`M-g g`（goto-line）照旧。
 
-## Global Constraints
+**源文件只有一个：`~/.emacs.d/plugins/move.org`。** 每个 Task 的 commit 只 `git add plugins/move.org` 或文档文件。
 
-- 不引入任何第三方包；只改 `plugins/move.org`（生成的 `plugins/*.el` 不提交）。
-- 不新增全局键、不新增 Meta 格占用：`M-g` 前缀必须保住（已有批处理断言 `meta-M-g-prefix`），`M-g g` 仍是 `goto-line`。
-- mode OFF 时 `g` / `G` 仍是普通自插字符（已有断言 `meta-keeps-*` / `map-keeps-prefix-keys` 不许退化）。
-- 豁免清单不变：minibuffer、`isearch-mode`、`completion-in-region-mode`、`treemacs-mode`、`magit-mode`、`dired-mode`、`helm-major-mode`、`ibuffer-mode`、`special-mode`、`help-mode`。
-- 派发优先级不变：原生前缀 keymap > 豁免 > 原生真实命令 > 我们的 motion / pending / 封锁。
-- `interactive` 约定：新命令用 `(interactive "p")`（`goto-top`）与 `(interactive "P")` + `&optional`（`goto-bottom`，因为「无计数」对 `G` 有意义）。
-- 本版**不做** `gg`/`G` 的计数（`3G` 不做）：跳第 N 行已经有 `M-g g` = `goto-line`。派发器统一传计数，所以两个命令都接一个被忽略的参数（与 `my-move-jump-matching` 同一先例）。
-- 测试命令（每次跑完必须两条都为真）：
-  `~/.local/bin/emacs -Q --batch --load ~/.emacs.d/init.el --load /tmp/move-check.el` → `grep -ac '^FAIL'` = 0 且 `probe-completed` 为 PASS。
+## 实测基线（2026-12-14，写探针前先跑；期望值全部来自实测）
 
-## Review Focus
+计划作者已经把本计划的**探针代码**与**实现代码**各跑过一遍（一次性文件 `/tmp/gg-probe-verify.el`、
+`/tmp/gg-impl-spike.el`）：
+- 只跑探针（当前代码）：**FAIL=4**（`gg-tables-exist`、`decision-pending-g`、`decision-goto-bigG`、`pending-map-only-g`）、**PASS=126**（旧 118 + 新 8）✓ 探针会红。
+- 探针 + spike 实现：**FAIL=1 PASS=143**（新区块 26 条全 PASS）；唯一 FAIL 是 `warnings-zero`（spike 文件缺 `lexical-binding` cookie，真实现不会有）✓ 探针能绿。
+- 新增的 4 条 FAIL 之外，其余新断言被 `fboundp` 守卫，RED 阶段不执行（既有套件风格）。
+- spike 实现 + 旧的 118 条套件：**FAIL=1 PASS=117**，唯一 FAIL 是 `warnings-zero`，原因是那个一次性 spike 文件缺
+  `lexical-binding` cookie（`plugins/move.org` 的代码块都有 cookie，不会有这问题）→ 实现不破坏旧断言。
 
-- **豁免缓冲区里的 `g`/`G`**：magit `g`=refresh、dired `g`=revert-buffer、`G`=chgrp、treemacs `g`=refresh、ibuffer `g`=update 必须照原样 —— 批处理 `decision-through-g-dired` / `decision-through-G-dired` + pty 轮 12 钉住。
-- **非豁免但真的把 `g` 绑成命令的缓冲区**：让路给那个命令，不抢 —— 批处理 `decision-yields-to-command-g` 钉住。
-- **幻影末行**：Emacs 里以换行结尾的缓冲区，`point-max` 落在一个空「第 N+1 行」上；`G` 要落回最后一个有内容的行 —— 批处理 `goto-bottom-avoids-phantom-line` 与 pty 轮 11 钉住。
-- **列保持与夹取**：目标行比当前列短时贴行尾，不报错 —— 批处理 `goto-top-preserves-column` / `goto-bottom-clamps-column` 钉住。
-- **单按 `g` 不写字符、不动光标**（它是前缀，不是自插）—— 批处理 `dispatch-g-writes-nothing` + pty 轮 11 钉住。
+| 事实 | 实测值 |
+|---|---|
+| 旧批处理套件 `/tmp/move-check.el` | **FAIL=0 PASS=118** |
+| `my-move-motion-alist` | 8 个键 `?h ?l ?j ?k ?w ?e ?$ ?%`（**不许加东西**，已有断言/文档依赖） |
+| `my-move-open-alist` | `((?o . my-move-open-below) (?O . my-move-open-above))` |
+| 已存在可复用 | `my-move--goto-line-preserved`、`my-move--count`、`my-move--target-line`、`my-move--block` |
+| c-mode 里 `g` / `G`（mode ON） | 原绑定都是 `self-insert-command` |
+| `lookup-key` dired `g` / `G` | `revert-buffer` / `dired-do-chgrp` |
+| `lookup-key` magit-status `g` / `G` | `magit-refresh` / `magit-refresh-all` |
+| `lookup-key` treemacs `g` | keymap（前缀） |
+| `lookup-key` ibuffer `g` | `ibuffer-update-filter` |
+| `my-move-mode-map` 绑定的键集 | `(number-sequence ?a ?z)` + `(number-sequence ?A ?Z)` + `?$ ?%` + `C-q` |
+| `my-move--count` 无计数时 | `1` |
+| 11 行（10 个文本行 + trailing newline）buffer 里 `point-max` | 第 11 行（假空行）—— 所以 `G` 不能直接用 `point-max` |
+
+**计划作者踩过的两个坑（别再踩）**：
+1. `G` 的落点断言写成 `(eobp)` 是错的 —— 保列落在末行第 0 列，`eobp` 为 nil。断言只查 `line-number-at-pos`。
+2. 测试里 `(let ((current-prefix-arg 3)) (call-interactively ...))` 不可靠 —— `call-interactively` 会自己重算
+   `current-prefix-arg`。所以两个命令签名定成 `(&optional n)` + `(interactive "P")`，测试直接 `(my-move-goto-bottom 3)`。
+
+## 文件结构
+
+| 文件 | 动作 |
+|---|---|
+| `/tmp/move-check.el` | 改：末哨兵 `(mycheck "probe-completed" t)` 之前追加「gg / G」区块（24 条） |
+| `/tmp/move-gg-pty-common.el`、`/tmp/move-gg-pty-<N>.el` | 建：真终端探针（7 轮） |
+| `~/.emacs.d/plugins/move.org` | 改：跳转层 + 两张表 + decision 两条判定 + dispatch 两个分支 + pending 三件套 |
+| `~/.emacs.d/shortcut.md` | 改：第 14 节 |
+| `~/.emacs.d/.superpowers/sdd/2026-12-04-move-mode/progress.md` | 追加 ledger 行 |
 
 ---
 
-## 预实测（写计划前的一次性试探，不是实现）
+## Task 1: 批处理探针先行（红）
 
-`/tmp/mm-spike-gg.el` + pty：挂一张只认 `g` 的 transient map，喂 `\ej|gg|G` 后实测：
-`g` 命中临时表（goto-top 跑了），`G` **没被临时表吃掉**，落回正常查找链并自插进 buffer
-（`line1G234567890`）——「一次性前缀 + 不认识的键照常」这条机制在真终端里成立。
-副产品：`KEEP=t` 时 `g g g` 会重复执行 goto-top（无害）。喂键必须按 `|` 分段。
+**Files:** Modify `/tmp/move-check.el`
 
----
-
-### Task 1: 两个跳转命令 + `'pending` 派发路
-
-**Files:**
-- Modify: `~/.emacs.d/plugins/move.org`（motion 层加两个命令；派发层加 `my-move-prefix-commands`、`my-move--pending`、`my-move--decision` 的新分支）
-- Test: `/tmp/move-check.el`（追探针，包在 `(when (fboundp 'my-move-goto-top) ...)` 里）
-- Modify: `~/.emacs.d/docs/superpowers/specs/2026-12-03-move-mode-design.md`（motion 表加 `G` 与 `g g` 两行；派发表加 `'pending`）
-
-**Interfaces:**
-- Consumes: `my-move--decision`（现有 5 值：motion/block/exit/through/prefix）、`my-move--dispatch`、`my-move-motion-alist`（键序 `?h ?l ?j ?k ?w ?e ?$ ?%`）、`my-move--exempt-p`、`my-move--original-binding`。
-- Produces:
-  - `my-move-goto-top (&optional _n)` — `(interactive "p")`，到第 1 行，保留列。
-  - `my-move-goto-bottom (&optional _n)` — `(interactive "P")`，到最后一个文本行，保留列。
-  - `my-move-motion-alist` 追加 `(?G . my-move-goto-bottom)`（共 9 项）。
-  - `my-move-prefix-commands` — `defconst '((?g . my-move-goto-top))`，「单键不成事、再按同一个键才成事」的表。
-  - `my-move--pending (key)` — 安装一次性前缀表并返回该 keymap（探针直接查它）。
-  - `my-move--decision` 新增返回值 `'pending`。
-
-- [ ] **Step 1: 写失败探针** — 追加到 `/tmp/move-check.el`（放在 `probe-completed` 哨兵之前）：
+- [ ] **Step 1: 追加失败断言**（插在文件末 `(mycheck "probe-completed" t)` 之前，整段照抄；
+代码已在 `/tmp/gg-probe-verify.el` 里跑过，RED/GREEN 都验证过）
 
 ```elisp
-;; ==== gg / G：文件级跳转 ====
-(mycheck "goto-defined" (and (fboundp 'my-move-goto-top) (fboundp 'my-move-goto-bottom)))
-(when (fboundp 'my-move-goto-top)
-  (defconst mm-gg-sample
-    "foo(bar)[baz]{qux}\nint main(void) {\n    return 0;\n}\na\nb\nc\nd\ne\n"
-    "9 行样本，带行尾换行。")
-  (mycheck "goto-top-preserves-column"
-           (with-temp-buffer (insert mm-gg-sample) (c-mode)
-             (forward-line 1) (forward-char 5)                  ; 2:5
-             (my-move-goto-top) (list (line-number-at-pos) (current-column)))
-           '(1 5))
-  (mycheck "goto-bottom-avoids-phantom-line"
-           (with-temp-buffer (insert mm-gg-sample) (c-mode)
-             (my-move-goto-bottom) (list (line-number-at-pos) (current-column)))
-           '(9 0))
-  (mycheck "goto-bottom-clamps-column"
-           (with-temp-buffer (insert mm-gg-sample) (c-mode)
-             (forward-char 12)                                  ; 1:12
-             (my-move-goto-bottom) (list (line-number-at-pos) (current-column)))
-           '(9 1))
-  (mycheck "goto-bottom-no-trailing-newline"
-           (with-temp-buffer (insert (substring mm-gg-sample 0 -1)) (c-mode)
-             (forward-char 3)                                   ; 1:3
-             (my-move-goto-bottom) (list (line-number-at-pos) (current-column)))
-           '(9 3))
-  (mycheck "prefix-commands-table" (equal my-move-prefix-commands '((?g . my-move-goto-top))))
-  (with-temp-buffer
-    (insert mm-gg-sample) (c-mode) (my-move-mode 1) (goto-char (point-min)) (forward-line 1)
-    (mycheck "decision-pending-g" (eq (my-move--decision ?g) 'pending))
-    (mycheck "decision-motion-G" (eq (my-move--decision ?G) 'motion))
-    (mycheck "dispatch-g-writes-nothing"
-             (let ((before (buffer-string)) (pos (point)))
-               (my-move--dispatch ?g)
-               (and (equal (buffer-string) before) (= (point) pos)))))
-    (mycheck "pending-installs-keymap-with-g"
-             (let ((map (my-move--pending ?g)))
-               (and (keymapp map) (commandp (lookup-key map (vector ?g)))))))
-  (mycheck "decision-through-g-dired"
+(require 'dired)
+(require 'ibuffer)
+
+(when (fboundp 'my-move--decision)
+  (mycheck "gg-tables-exist"
+           (and (boundp 'my-move-goto-alist) (boundp 'my-move-pending-alist)))
+  (mycheck "decision-pending-g"
+           (with-temp-buffer (c-mode) (my-move-mode 1) (eq (my-move--decision ?g) 'pending)))
+  (mycheck "decision-goto-bigG"
+           (with-temp-buffer (c-mode) (my-move-mode 1) (eq (my-move--decision ?G) 'goto)))
+  (mycheck "decision-through-dired-g"
            (with-temp-buffer (dired-mode "/tmp") (eq (my-move--decision ?g) 'through)))
-  (mycheck "decision-through-G-dired"
+  (mycheck "decision-through-dired-bigG"
            (with-temp-buffer (dired-mode "/tmp") (eq (my-move--decision ?G) 'through)))
-  (mycheck "decision-yields-to-command-g"
+  (mycheck "decision-commandp-G-yields"
            (with-temp-buffer
-             (insert "abc") (c-mode) (my-move-mode 1)
-             (use-local-map (let ((m (make-sparse-keymap)))
-                              (define-key m (vector ?g) #'previous-line) m))
-             (eq (my-move--decision ?g) 'through))))
+             (define-derived-mode gg-fake-mode special-mode "GG" "test mode")
+             (define-key gg-fake-mode-map (vector ?G) #'ignore)
+             (gg-fake-mode)
+             (my-move-mode 1)
+             (eq (my-move--decision ?G) 'through)))
+  (mycheck "decision-through-ibuffer-g"
+           (with-temp-buffer (ibuffer-mode) (eq (my-move--decision ?g) 'through)))
+  (mycheck "decision-prefix-keymap-g"
+           (with-temp-buffer
+             (define-derived-mode gg-prefix-mode special-mode "GP" "test mode")
+             (define-key gg-prefix-mode-map (vector ?g) (let ((m (make-sparse-keymap)))
+                                                          (define-key m (vector ?x) #'ignore) m))
+             (gg-prefix-mode) (my-move-mode 1)
+             (eq (my-move--decision ?g) 'prefix)))
+  (mycheck "pending-map-only-g"
+           (and (fboundp 'my-move--pending-map)
+                (let ((map (my-move--pending-map)))
+                  (and (keymapp map)
+                       (commandp (lookup-key map (vector ?g)))
+                       (null (lookup-key map (vector ?w)))
+                       (null (lookup-key map (vector ?x)))
+                       (null (lookup-key map (vector ?%)))))))
+  (mycheck "mode-off-does-not-claim-g"
+           (progn (my-move-mode 0)
+                  (let ((b (lookup-key (or (current-local-map) global-map) (vector ?g))))
+                    (or (eq b 'self-insert-command) (null b)))))
+  (mycheck "motion-alist-still-8" (equal (mapcar #'car my-move-motion-alist)
+                                         '(?h ?l ?j ?k ?w ?e ?$ ?%))))
+
+(with-temp-buffer
+  (insert "line one\n  line two\nline three\n\nlast text line\n")
+  (c-mode) (my-move-mode 1)
+  (goto-char (point-min)) (forward-line 2) (forward-char 4)
+  (mycheck "gg-before-goto" (equal (list (line-number-at-pos) (current-column)) '(3 4)))
+  (when (fboundp 'my-move-goto-top)
+    (my-move-goto-top 2)
+    (mycheck "gg-to-first-line-preserves-column"
+             (equal (list (line-number-at-pos) (current-column)) '(2 4)))
+    (goto-char (point-min)) (forward-line 2) (forward-char 4)
+    (my-move-goto-top 3)
+    (mycheck "count-gg-to-line-3" (equal (list (line-number-at-pos) (current-column)) '(3 4)))
+    (goto-char (point-min)) (forward-line 4)
+    (my-move-goto-top)
+    (mycheck "gg-no-count-to-line-1" (equal (list (line-number-at-pos) (current-column)) '(1 0)))))
+
+(when (fboundp 'my-move-goto-bottom)
+  (with-temp-buffer
+    (insert "aaaa\nbbbb\ncccc\ndddd\neeee\nffff\ngggg\nhhhh\niiii\njjjj\n")
+    (c-mode)
+    (goto-char (point-max))
+    (my-move-goto-bottom)
+    (mycheck "G-lands-on-last-text-line" (= (line-number-at-pos) 10))
+    (mycheck "G-not-on-phantom-line" (not (eobp)))
+    (goto-char (point-min)) (forward-char 3)
+    (my-move-goto-bottom 3)
+    (mycheck "G-with-count-works-like-goto-line"
+             (equal (list (line-number-at-pos) (current-column)) '(3 3)))))
+
+(when (and (fboundp 'my-move-goto-top) (fboundp 'my-move-goto-bottom))
+  (with-temp-buffer
+    (c-mode)
+    (mycheck "goto-empty-buffer-no-error"
+             (null (condition-case e
+                       (progn (my-move-goto-top) (my-move-goto-bottom) nil)
+                     (error e))))))
+
+(when (fboundp 'my-move-goto-bottom)
+  (with-temp-buffer
+    (insert "aaaa\nbbbb\ncccc\ndddd\n")
+    (c-mode) (my-move-mode 1)
+    (goto-char (point-min)) (forward-line 1) (forward-char 2)
+    (my-move--dispatch ?G)
+    (mycheck "dispatch-G-goto-works" (= (line-number-at-pos) 4))
+    (mycheck "goto-does-not-exit-move-mode" my-move-mode)))
+
+(when (fboundp 'my-move--pending)
+  (with-temp-buffer
+    (insert "aaa bbb ccc\nddd\n")
+    (c-mode) (my-move-mode 1)
+    (goto-char (point-min))
+    (mycheck "pending-cleared-by-next-motion"
+             (progn (my-move--dispatch ?g)
+                    (my-move--dispatch ?w)
+                    (and (null my-move--pending)
+                         (equal (list (line-number-at-pos) (current-column)) '(1 4)))))
+    (mycheck "dispatch-g-sets-pending"
+             (progn (my-move--dispatch ?g) (equal my-move--pending (list ?g 'my-move-goto-top 1))))
+    (goto-char (point-min)) (forward-line 1) (forward-char 3)       ; 2:3
+    (mycheck "pending-goto-executes"
+             (progn (my-move--pending-goto ?g) (equal (list (line-number-at-pos) (current-column)) '(1 3))))
+    (mycheck "pending-cleared-after-hit" (null my-move--pending))
+    (goto-char (point-min)) (forward-line 1) (forward-char 3)
+    (mycheck "pending-goto-miss-blocks"
+            (progn (my-move--dispatch ?g)
+                   (let ((inhibit-message t)) (my-move--pending-goto ?x))
+                   (and (null my-move--pending)
+                        (equal (list (line-number-at-pos) (current-column)) '(2 3)))))))
 ```
 
-两条注意：
-1. 已有的 `motion-alist` 断言（`/tmp/move-check.el` 里那句 `'( ?h ?l ?j ?k ?w ?e ?$ ?%)`，实际写法没有空格）
-   要就地改成 9 项含 `?G` —— 它本身就是「G 进了 motion 表」的守卫，不要再加一条重复的。
-2. `dired-mode-map` 要先 `(require 'dired)` —— 探针开头已经有了。
+- [ ] **Step 2: 跑，确认新增断言变红、旧断言不动**
 
-- [ ] **Step 2: 跑探针确认失败**
+```bash
+cd ~/.emacs.d && ~/.local/bin/emacs -Q --batch --load ~/.emacs.d/init.el --load /tmp/move-check.el > /tmp/move-check-out.txt 2>&1
+grep -a '^FAIL' /tmp/move-check-out.txt          # 期望恰好 4 条：gg-tables-exist / decision-pending-g / decision-goto-bigG / pending-map-only-g
+grep -ac '^PASS' /tmp/move-check-out.txt         # 实测 126（旧 118 + 新 8）
+```
+Expected: 上述 4 条 FAIL（其余新断言被 `fboundp` 守卫，此时不执行 —— 这是既有套件的风格，防止中途报错被误读）。
 
-Run: `~/.local/bin/emacs -Q --batch --load ~/.emacs.d/init.el --load /tmp/move-check.el 2>&1 | tee /tmp/move-check-out.txt | grep -a '^FAIL'`
-Expected: `FAIL goto-defined`，其余 `gg` 相关行不出现（被 `when` 守卫掉）。
+- [ ] **Step 3: commit（计划与 spec 文档）**
 
-- [ ] **Step 3: 实现命令**（motion 层那个源块里，紧跟 `my-move-jump-matching` 之后）
+```bash
+cd ~/.emacs.d && git add docs/superpowers/specs/2026-12-04-move-mode-gg-design.md docs/superpowers/plans/2026-12-04-move-mode-gg.md
+git commit -m "plans+specs: gg/G 定稿（沿用 o/O 的表与计数约定，goto/pending 两个 decision 值；探针与实现先跑过 RED/GREEN）"
+```
+
+---
+
+## Task 2: 实现（绿）
+
+**Files:** Modify `~/.emacs.d/plugins/move.org`
+
+- [ ] **Step 1: 跳转层**（放在 `my-move-open-above` 那个 `defun` 之后，同一个 `#+begin_src emacs-lisp` 块内或新开一块皆可；
+代码逐字照抄 `/tmp/gg-impl-spike.el`）
 
 ```elisp
-  (defun my-move-goto-top (&optional _n)
-    "vim 的 gg：到第 1 行，保留当前列。计数无意义（跳第 N 行用 M-g g）。"
-    (interactive "p")
-    (let ((col (current-column)))
-      (goto-char (point-min))
-      (move-to-column col)))
-
-  (defun my-move-goto-bottom (&optional _n)
-    "vim 的 G：到最后一个**文本行**，保留当前列。
-以换行结尾的缓冲区里 `point-max` 是那个幻影空行，要退回到最后一个有内容的行。"
-    (interactive "P")
-    (let ((col (current-column)))
+  (defun my-move--last-text-line ()
+    "最后一个文本行的行号。point-max 落在 trailing newline 之后时退回上一行 ——
+这是 vim 的 `G` 和「直接 goto point-max」的区别：实测 10 行 buffer 里 point-max 是第 11 行（假空行）。"
+    (save-excursion
       (goto-char (point-max))
-      (when (bolp) (backward-char 1))
-      (forward-line 0)
-      (move-to-column col)))
+      (when (and (> (point) (point-min)) (bolp)) (backward-char 1))
+      (line-number-at-pos)))
+
+  (defun my-move--goto-target (n default)
+    "N 是 raw prefix arg：正整数当行号；nil / 0 / 负数（`C--`）用 DEFAULT。与 `my-move--target-line` 同规矩。"
+    (if (and (integerp n) (> n 0)) n default))
+
+  (defun my-move-goto-top (&optional n)
+    "vim 的 `gg`：第一行（有计数时是第 N 行），保列。"
+    (interactive "P")
+    (my-move--goto-line-preserved (my-move--goto-target n 1)))
+
+  (defun my-move-goto-bottom (&optional n)
+    "vim 的 `G`：最后一个文本行（有计数时是第 N 行），保列。"
+    (interactive "P")
+    (my-move--goto-line-preserved (my-move--goto-target n (my-move--last-text-line))))
 ```
 
-`my-move-motion-alist` 追加 `(?G . my-move-goto-bottom)`。
+- [ ] **Step 2: 两张表 + 两个查找函数**（紧接现有锚点 `my-move--open-for` 之后）
 
-- [ ] **Step 4: 实现 `'pending` 派发路**（派发层源块）
+锚点（照抄，勿改缩进）：
 
 ```elisp
-  (defconst my-move-prefix-commands '((?g . my-move-goto-top))
-    "再按同一个键才成事的键：字符码 → 命令。")
+  (defun my-move--open-for (key)
+    (cdr (assq key my-move-open-alist)))
+```
+
+新增：
+
+```elisp
+  (defconst my-move-goto-alist
+    '((?G . my-move-goto-bottom))
+    "单按即走的文件级跳转：字符码 → 命令。与 `my-move-open-alist` 同理，不塞进 motion 表。")
+
+  (defconst my-move-pending-alist
+    '((?g . my-move-goto-top))
+    "需要连按两次的跳转：第一个键挂一次性的表，第二个键命中才执行（vim 的 `gg`）。")
+
+  (defun my-move--goto-for (key)
+    (cdr (assq key my-move-goto-alist)))
+
+  (defun my-move--pending-for (key)
+    (cdr (assq key my-move-pending-alist)))
+```
+
+- [ ] **Step 3: `my-move--decision` 加两条判定**
+
+锚点：
+
+```elisp
+       ((or (null orig) (eq orig 'self-insert-command))
+        (cond
+         ((my-move--motion-for key) 'motion)
+         ((my-move--open-for key) 'open)
+         ((eq key ?i) 'exit)
+         (t 'block)))
+```
+
+改成（只加两行，位置在 `'open` 之后、`'exit` 之前）：
+
+```elisp
+       ((or (null orig) (eq orig 'self-insert-command))
+        (cond
+         ((my-move--motion-for key) 'motion)
+         ((my-move--open-for key) 'open)
+         ((my-move--goto-for key) 'goto)
+         ((my-move--pending-for key) 'pending)
+         ((eq key ?i) 'exit)
+         (t 'block)))
+```
+
+同一次编辑里把该 `defun` docstring 的
+「返回 'motion / 'open / 'block / 'exit / 'through / 'prefix」
+改成「返回 'motion / 'open / 'goto / 'pending / 'block / 'exit / 'through / 'prefix」。
+
+- [ ] **Step 4: pending 三件套**（放在 `my-move--block` 之后、`my-move-exit` 之前）
+
+```elisp
+  (defvar my-move--pending nil
+    "第一个 `g` 记下的待完成跳转：(原始键 命令 计数)。`my-move--pending-goto` 消费它。")
 
   (defun my-move--pending (key)
-    "把 KEY 挂成一次性前缀（transient map），返回那张临时 keymap。
-`g` 自己仍然绑在派发 lambda 上：这样豁免缓冲区与「原生真实命令让路」都在
-`my-move--decision` 阶段分流，不会在 keymap 层面把字母吃掉。"
-    (let ((cmd (cdr (assq key my-move-prefix-commands)))
-          (map (make-sparse-keymap)))
-      (when cmd
-        (define-key map (vector key) cmd)
-        (set-transient-map map t))))
+    "记下这一跳并挂一次性的表。计数必须在这里捕获 —— 第二个键上没有 prefix arg。"
+    (setq my-move--pending (list key (my-move--pending-for key) (my-move--count)))
+    (set-transient-map (my-move--pending-map) t))
 
-  (defun my-move--pending-p (key)
-    (and (assq key my-move-prefix-commands) t))
+  (defun my-move--pending-map ()
+    "一次性的表：**只含** `my-move-pending-alist` 的第二个键（这里就是 `g`）。
+绝不把 `w`/`e` 之类塞进来「复用」—— 那会劫走 dired / magit 的 `gw`、`ge` 前缀（实测 spike 确认不命中的键照旧走 normal 查找链）。"
+    (let ((map (make-sparse-keymap)))
+      (dolist (cell my-move-pending-alist)
+        (let ((k (car cell)))
+          (define-key map (vector k) (lambda () (interactive) (my-move--pending-goto k)))))
+      map))
+
+  (defun my-move--pending-goto (key)
+    "消费 pending：键对上就跳转（计数当行号），对不上封锁并清 pending。"
+    (interactive "c")
+    (let ((cell my-move--pending))
+      (setq my-move--pending nil)
+      (if (and cell (eq (car cell) key))
+          (funcall (nth 1 cell) (nth 2 cell))
+        (my-move--block key))))
 ```
 
-`my-move--decision` 的「字母只是自插」分支里，在 `my-move--motion-for` 之后、`?i` 之前加：
+- [ ] **Step 5: dispatch 加两个分支**
+
+锚点：
 
 ```elisp
-         ((my-move--pending-p key) 'pending)
+  (defun my-move--dispatch (key)
+    "按 `my-move--decision` 的判定行动。"
+    (let ((decision (my-move--decision key)))
 ```
 
-`my-move--dispatch` 加一条：
+改成（一行守卫 + 两个分支）：
 
 ```elisp
+  (defun my-move--dispatch (key)
+    "按 `my-move--decision` 的判定行动。"
+    (setq my-move--pending nil)   ; 上一轮的 pending 必须作废：一次性的表已随任意一键消失
+    (let ((decision (my-move--decision key)))
+```
+
+并在 `((eq decision 'open) ...)` 之后加两行：
+
+```elisp
+       ((eq decision 'goto) (call-interactively (my-move--goto-for key)))
        ((eq decision 'pending) (my-move--pending key))
 ```
 
-- [ ] **Step 5: 跑探针确认通过**
-
-Run: 同 Step 2 的完整命令
-Expected: `grep -ac '^FAIL'` = `0`；`grep -ac '^PASS'` = 118 + 14 = 132 左右（以实际断言数为准，写进 ledger）；`probe-completed` PASS。
-
-- [ ] **Step 6: 更正父设计的表**
-
-`docs/superpowers/specs/2026-12-03-move-mode-design.md`：motion 表加两行（`G` = 最后一个文本行；`g g` = 第 1 行），派发表加 `'pending`（一次性前缀）一行；「不做」清单里 `g$`/`g0` 保留，注明 `gg`/`G` 已做。
-
-- [ ] **Step 7: 提交**
+- [ ] **Step 6: tangle 并跑批处理**
 
 ```bash
-cd ~/.emacs.d && git add plugins/move.org docs/superpowers/specs/2026-12-03-move-mode-design.md && git commit -m "plugins/move: gg / G 文件级跳转（一次性前缀，豁免与让路不变）"
+cd ~/.emacs.d && ~/.local/bin/emacs -Q --batch --load ~/.emacs.d/init.el --load /tmp/move-check.el > /tmp/move-check-out.txt 2>&1
+grep -ac '^FAIL' /tmp/move-check-out.txt   # 期望 0
+grep -ac '^PASS' /tmp/move-check-out.txt   # 实测 143（旧 118 + 新 26 - 1 条哨兵重算）
+```
+（若条数与 143 不符，以实测为准并在 ledger 记实际数字，别改断言去凑数。）
+
+- [ ] **Step 7: 让路绑定未被改动（spec §6 的另一半；decision 那半由 Step 1 的 `decision-through-*` 守住）**
+
+```bash
+cd ~/.emacs.d && ~/.local/bin/emacs -Q --batch --load ~/.emacs.d/init.el --eval '
+(progn (require (quote magit)) (require (quote treemacs))
+  (princ (list :dired-g (lookup-key (symbol-function (quote dired-mode-map)) (vector ?g))
+               :dired-G (lookup-key (symbol-function (quote dired-mode-map)) (vector ?G))
+               :magit-g (lookup-key (symbol-function (quote magit-status-mode-map)) (vector ?g))
+               :magit-G (lookup-key (symbol-function (quote magit-status-mode-map)) (vector ?G))
+               :treemacs-g-keymapp (keymapp (lookup-key (symbol-function (quote treemacs-mode-map)) (vector ?g)))
+               :M-g-g (lookup-key global-map (kbd "M-g g")))))'
+```
+Expected: `revert-buffer`、`dired-do-chgrp`、`magit-refresh`、`magit-refresh-all`、`t`、`goto-line` —— 与「实测基线」那张表逐项对齐。
+
+- [ ] **Step 8: commit**
+
+```bash
+cd ~/.emacs.d && git add plugins/move.org
+git commit -m "plugins/move: 文件级跳转 gg / G（'goto 单按即走、'pending 一次性表只接第二个 g；豁免与前缀让路不变）"
+```
+期望 `1 file changed`。若出现 2 files（`plugins/move.el` 被 track），`git rm --cached plugins/move.el` 并 amend。
+
+---
+
+## Task 3: 真终端实测（本 mode 的全部验证都在真终端做过，批处理不够）
+
+**Files:** Create `/tmp/move-gg-pty-common.el`、`/tmp/move-gg-pty-<N>.el`
+
+骨架照抄 `/tmp/move-open-pty-common.el`（顶层求值；读 `mm-round`；建本轮 buffer；`mm-report` 往
+`/tmp/move-gg-pty-report.txt` 追加 `PASS`/`FAIL`，只打印名字与数字/布尔；就绪后
+`(touch "/tmp/move-gg-pty-ready.txt")`；`(run-at-time 4 nil #'mm-report)`），并且 `mm-report` 之后
+打印三行 `POS l c pending` 供 Python 核对落点。
+
+样本 buffer `*mm-gg*`（c-mode，固定 10 行）：
+
+```
+alpha bravo charlie
+  delta echo
+foxtrot golf hotel
+india juliett
+kilo lima mike
+november oscar papa quebec
+romeo sierra
+tango uniform
+victor whiskey
+xray yankee zulu
+```
+
+- 轮 1–5 用 `*mm-gg*`，起点统一 `(goto-char (point-min)) (forward-line 4) (forward-char 5)` → 第 5 行、列 5。
+- 轮 6 用 `*mm-gg-dired*`：先 `(write-region "x\n" nil "/tmp/mm-gg-target.txt")`，再 `(dired "/tmp")`。
+- 轮 7 用 magit：`(make-directory "/tmp/mm-gg-repo" t)`、`(call-process "git" nil nil nil "init" "-q" "/tmp/mm-gg-repo")`、
+  `(magit-status-setup-buffer "/tmp/mm-gg-repo")`。
+
+| 轮 | 缓冲区 | 喂键（`\|` 分段） | 断言 | 期望（由批处理基线推出，不是猜的） |
+|---|---|---|---|---|
+| 1 | `*mm-gg*` 5:6 | `\eh\|g\|g` | `pty-gg-to-top` | `(1 4)`（`\eh` 顺带向左一格 → 5:5，保列 4） |
+| | | | `pty-gg-keeps-mode-on` | `my-move-mode` 仍非 nil（motion 与跳转都不退出 mode，只有 `i` 与 o/O 退） |
+| 2 | 同上 | `\eh\|G` | `pty-G-to-last-text-line` | `(10 4)`（第 10 行、保列；不是 trailing newline 之后的假空行） |
+| 3 | 同上 | `\eh\|3\|G` | `pty-count-G-to-line-3` | `(3 4)`（数字键不在我们 keymap 里 → 照旧 `digit-argument`） |
+| 4 | 同上 | `\eh\|2\|g\|g` | `pty-count-gg-to-line-2` | `(2 4)`（计数由第一个 `g` 捕获、转交给第二个） |
+| 5 | 同上 | `\eh\|g\|x` | `pty-g-then-x-blocked-point` | point 仍 `(5 4)`（实测批处理：mode ON 的 c-mode 里 `x` 是 `self-insert-command` → decision `'block`，不插入也不删） |
+| | | | `pty-g-then-x-buffer-unchanged` | buffer 与喂键前逐字相同；`my-move--pending` 为 nil |
+| 6 | `*mm-gg-dired*` | `\eh\|g` | `pty-dired-g-not-hijacked` | 轮末 buffer 名仍是 `*mm-gg-dired*`、`last-command` 是 `revert-buffer`、`my-move--pending` 为 nil、point 未跳到 buffer 首尾 |
+| 7 | magit status | `\eh\|G` | `pty-magit-G-not-hijacked` | `last-command` 是 `magit-refresh-all`（实测基线：magit `G` = `magit-refresh-all`）、point 未移到 buffer 末尾、pending 为 nil |
+| 8 | `*mm-gg*` 5:6 | `\eh\|g\|w` | `pty-g-then-w-still-motion` | point 从 `(5 4)` 到 `(5 5)`（实测：`my-move-left` 后在 `(5 4)`（`kilo lima mike` 的空格），`my-move-word-forward` 落 `(5 5)` = "lima" 开头）—— 被吞的 `g` 不影响第二个键的 motion 语义 |
+
+轮 6 / 7 里 `\eh` 本身：dired 与 magit 的 mode-map 都没绑 `M-h`，所以它仍会走到全局入口 `my-move-latch-left`
+（进 mode 并左移一格）—— 这不影响断言，断言只查「`g` / `G` 本身有没有被劫走」（实测：`decision-through-*` 已为绿）。
+`last-command` 用轮脚本里的 `post-command-hook` 记录（照 `/tmp/move-open-pty-common.el` 现成的钩子写法）。
+
+- [ ] **Step 1: 写公共脚本** `/tmp/move-gg-pty-common.el`
+
+- [ ] **Step 2: 逐轮跑**
+
+```bash
+cd ~/.emacs.d && for r in 1 2 3 4 5 6 7 8; do
+  rm -f /tmp/move-gg-pty-ready.txt /tmp/move-gg-pty-out.txt
+  printf '(defconst mm-round %d)\n(load "/tmp/move-gg-pty-common.el")\n' $r > /tmp/move-gg-pty-$r.el
+  case $r in
+    1) keys='\eh|g|g';; 2) keys='\eh|G';; 3) keys='\eh|3|G';; 4) keys='\eh|2|g|g';;
+    5) keys='\eh|g|x';; 6) keys='\eh|g';; 7) keys='\eh|G';; 8) keys='\eh|g|w';;
+  esac
+  timeout 60 python3 /tmp/ptydrive.py "/tmp/move-gg-pty-$r.el" "$keys" /tmp/move-gg-pty-out.txt || true
+done
+grep -ac '^PASS' /tmp/move-gg-pty-report.txt; grep -a '^FAIL' /tmp/move-gg-pty-report.txt
+```
+Expected: `FAIL` 全空。任何 FAIL → superpowers:systematic-debugging 查因后修 `plugins/move.org`，单独 commit。
+
+- [ ] **Step 3: 旧的全量回归照跑**
+
+```bash
+cd ~/.emacs.d
+~/.local/bin/emacs -Q --batch --load ~/.emacs.d/init.el --load /tmp/move-check.el 2>&1 | grep -ac '^PASS'
+```
+move-mode pty 轮 1–10（`/tmp/move-pty-common.el`，轮次表见 `docs/superpowers/plans/2026-12-04-move-mode.md` Task 5）
+与 open-line pty 轮 1–8（`/tmp/move-open-pty-common.el`，见 `2026-12-11-move-mode-open-line.md` Task 3）按各自表格重跑，
+期望 **FAIL 全空**。若 `/tmp` 里的旧探针已被清理，在 ledger 记一句「旧 pty 探针不在 /tmp，本轮由新断言承担」，不要静默跳过。
+
+- [ ] **Step 4: ledger**
+
+```bash
+cd ~/.emacs.d && printf '%s\n' "Task 3(gg): complete (commits <BASE>..<HEAD>, tests: <命令> → 实测 PASS=<数字>)" >> .superpowers/sdd/2026-12-04-move-mode/progress.md
 ```
 
 ---
 
-### Task 2: 真终端端到端 + 全量回归 + `shortcut.md`
+## Task 4: 文档
 
-**Files:**
-- Modify: `/tmp/move-pty-common.el`（加轮 11、轮 12 的 buffer 起点与断言）
-- Test: `/tmp/move-check.el`（Task 1–5 累积批处理探针）
-- Modify: `~/.emacs.d/shortcut.md`（14.2 / 14.3 两处按键表补 `g g` 与 `G`）
+**Files:** Modify `~/.emacs.d/shortcut.md`
 
-**Interfaces:**
-- Consumes: Task 1 的 `my-move-prefix-commands`、`'pending` 判定、`my-move-goto-top` / `my-move-goto-bottom`；既有 pty 框架（`mm-round`、`mm-points` 记录 `(point line col command)`、`mm-check`、`/tmp/ptydrive.py` 的 `|` 分段喂键）。
-- Produces: 无新代码接口；产出 pty 轮 11 / 轮 12 的实测结论与文档。
+- [ ] **Step 1: 第 14 节 motion 表补两行**
 
-- [ ] **Step 1: 加 pty 轮次**
+锚点（现状）：
 
-`/tmp/move-pty-common.el` 的 `mm-setup-buffer` 里，轮 11 用 `*mm-motion*` 且起点 `1:6 → (forward-line 1) (forward-char 6)`（即 2:6）；轮 12 用 `(dired "/tmp")` 且 `(forward-line 2)`。`mm-report` 的 `pcase` 里加：
-
-```elisp
-        (11 (let ((seq (mapcar (lambda (e) (list (nth 1 e) (nth 2 e))) mm-points)))
-              (mm-check "gg-jumps-to-top" (member '(1 5) seq))
-              (mm-check "g-alone-no-move" (= (count '(2 5) seq) 2))
-              (mm-check "G-jumps-to-last-text-line" (equal (mm-pos) '(9 1)))
-              (mm-check "gg-G-buffer-unchanged" (equal (buffer-string) (concat mm-sample "\n")))
-              (mm-check "gg-mode-still-on" (and my-move-mode t)))
-        (12 (let ((cmds (mapcar (lambda (e) (nth 3 e)) mm-points)))
-              (mm-check "dired-g-still-reverts" (memq 'revert-buffer cmds))
-              (mm-check "dired-g-still-dired" (eq major-mode 'dired-mode))
-              (mm-check "dired-g-mode-still-on" (and my-move-mode t))))
+```markdown
+| `o` `O` | 在下/上一行开一新行，自动缩进；计数当行号（`5o` 在第 5 行下面开） |
 ```
 
-轮 11 喂键：`'\eh|gg|G'`（起点 2:6，`ESC h` 先左移一格到 2:5）
-轮 12 喂键：`'\eh|g'`
+在其后加：
 
-- [ ] **Step 2: 跑这两轮并核对**
+```markdown
+| `g` `g` | 到文件第一行（`3` `g` `g` 到第 3 行），保列 |
+| `G` | 到最后一个文本行（`3` `G` 到第 3 行），保列 |
+```
+
+- [ ] **Step 2: 同一节补「单按 `g`」的说明**
+
+在该节「让路」相关条目后加：
+
+```markdown
+- mode ON 的普通文本 buffer 里**单按 `g` 不再自插 `g`**（vim 里单 `g` 也不是自插）：`g` 加别的键照原来该干嘛
+  （实测 dired 的 `g`、magit 的 `g`/`G`、treemacs 的 `g` 前缀都不受影响）。要真插一个 `g`：`C-q` `g`。
+```
+
+- [ ] **Step 3: 自检整条链**
 
 ```bash
-cd /tmp && rm -f /tmp/move-pty-report.txt /tmp/move-pty-diag.txt
-for r in 11 12; do printf ';;; -*- lexical-binding: t; -*-\n(defconst mm-round %d)\n(load "/tmp/move-pty-common.el")\n' $r > /tmp/move-pty-$r.el; done
-timeout 120 python3 /tmp/ptydrive.py /tmp/move-pty-11.el '\eh|gg|G' >/dev/null 2>&1
-timeout 120 python3 /tmp/ptydrive.py /tmp/move-pty-12.el '\eh|g'  >/dev/null 2>&1
-grep -aE '^(PASS|FAIL)' /tmp/move-pty-report.txt
+cd ~/.emacs.d && ~/.local/bin/emacs -Q --batch --load ~/.emacs.d/init.el 2>&1 | grep -ac 'Error:'   # 期望 0
 ```
-Expected: 8 条断言全 PASS，`FAIL` 计数 0。任何 FAIL → superpowers:systematic-debugging 找根因；改断言必须记 Ruling。
 
-- [ ] **Step 3: 跑全量 pty 回归（轮 1–8、10）+ 批处理回归**
+- [ ] **Step 4: commit**
 
 ```bash
-cd /tmp && rm -f /tmp/move-pty-report.txt
-declare -A K=( [1]='\ehjjllwe$%' [2]='\ehquz' [3]='\ehix' [4]='\eb' [5]='\ehj$' [6]='\eh|\C-sabc|\C-g|\Coabc|\C-g' [7]='\ehw' [8]='\eljj' [10]='\ex|\C-g' [11]='\eh|gg|G' [12]='\eh|g' )
-for r in 1 2 3 4 5 6 7 8 10 11 12; do timeout 120 python3 /tmp/ptydrive.py /tmp/move-pty-$r.el "${K[$r]}" >/dev/null 2>&1; done
-grep -ac '^PASS' /tmp/move-pty-report.txt; grep -ac '^FAIL' /tmp/move-pty-report.txt
-~/.local/bin/emacs -Q --batch --load ~/.emacs.d/init.el --load /tmp/move-check.el 2>&1 | grep -acE '^FAIL'
+cd ~/.emacs.d && git add shortcut.md
+git commit -m "move mode：补 gg / G 文件级跳转（shortcut.md 第 14 节）"
 ```
-Expected: pty FAIL=0（19 + 8 = 27 条 PASS）；批处理 FAIL=0。计数写进 ledger。
-
-- [ ] **Step 4: 写 `shortcut.md`**
-
-14.2 的表里把「其它 `a–z` / `A–Z`」那行改成不含 `g`，并加两行：
-`g` = 一次性前缀（再按 `g` 才动；单按不动也不写入）；`G` = 到最后一个文本行。
-14.3 的 motion 表加 `gg` 与 `G` 两行语义；14.5 让路清单补一句：magit / dired / treemacs / ibuffer 里的 `g`、`G` 照原样（实测 dired `g` 仍是 `revert-buffer`）。
-
-- [ ] **Step 5: 提交**
-
-```bash
-cd ~/.emacs.d && git add shortcut.md && git commit -m "move mode：gg / G 真终端实测与按键文档"
-```
-
----
-
-## 遗留（不在本计划内）
-
-- `gg`/`G` 的计数（`3G`）：不做，跳第 N 行用 `M-g g`（`goto-line`）。
-- `0`、`^`、`g0`、`g$`、`f`/`t`、search、operator、visual state —— 父设计已排除。
-- mode OFF 的文件级跳转（`C-c g` 之类）—— 要另开一轮讨论（会新增全局键）。
